@@ -24,12 +24,22 @@
     h1 { margin: 0 0 6px; font-size: 22px; }
     .sub { margin: 0 0 24px; color: #6b7280; font-size: 14px; }
     label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: #374151; }
-    .row { display: flex; gap: 10px; margin-bottom: 18px; }
+    .row { display: flex; gap: 10px; margin-bottom: 16px; }
+    .controls { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+    .controls select {
+      padding: 9px 12px;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      font-size: 13px;
+      background: #fff;
+      min-width: 140px;
+    }
+    .controls input[type="text"] { flex: 1; min-width: 220px; font-size: 13px; padding: 9px 12px; }
     .options {
       display: flex;
       flex-wrap: wrap;
       gap: 18px;
-      margin: -6px 0 18px;
+      margin: 0 0 18px;
       font-size: 13px;
       color: #374151;
     }
@@ -49,7 +59,10 @@
       font-size: 14px;
       outline: none;
     }
-    input[type="text"]:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12); }
+    input[type="text"]:focus, select:focus {
+      border-color: #2563eb;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
     button {
       padding: 10px 16px;
       border: none;
@@ -64,24 +77,13 @@
     .btn-primary { background: #2563eb; color: #fff; }
     .btn-secondary { background: #e5e7eb; color: #1f2937; }
     .btn-sm { padding: 6px 12px; font-size: 12px; }
-    .stages {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin: 12px 0 16px;
-    }
-    .stage {
-      padding: 4px 10px;
-      border-radius: 999px;
-      font-size: 12px;
-      background: #f3f4f6;
-      color: #6b7280;
-    }
+    .stages { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 14px; }
+    .stage { padding: 4px 10px; border-radius: 999px; font-size: 12px; background: #f3f4f6; color: #6b7280; }
     .stage.done { background: #dbeafe; color: #1d4ed8; }
     .stage.active { background: #2563eb; color: #fff; font-weight: 600; }
     .stage.failed { background: #fee2e2; color: #b91c1c; font-weight: 600; }
     .status-box {
-      padding: 12px 14px;
+      padding: 14px 16px;
       border-radius: 8px;
       background: #f9fafb;
       border: 1px solid #e5e7eb;
@@ -89,14 +91,32 @@
       line-height: 1.6;
       margin-bottom: 18px;
     }
+    .progress-wrap { margin-top: 10px; display: none; }
+    .progress-track {
+      width: 100%;
+      height: 10px;
+      border-radius: 999px;
+      background: #e5e7eb;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #2563eb, #3b82f6);
+      transition: width 0.35s ease;
+    }
+    .progress-stats {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      margin-top: 6px;
+      font-size: 12px;
+      color: #4b5563;
+    }
     .error-text { color: #b91c1c; white-space: pre-wrap; margin-top: 6px; }
     .meta { color: #4b5563; font-size: 12px; margin-bottom: 8px; }
-    .result-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 6px;
-    }
+    .result-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
     .result-actions { display: flex; gap: 8px; }
     .preview {
       padding: 18px 20px;
@@ -113,13 +133,7 @@
     .preview h1, .preview h2, .preview h3 { margin: 14px 0 6px; }
     .preview a { color: #2563eb; text-decoration: none; font-weight: 500; }
     .preview a:hover { text-decoration: underline; }
-    .preview img {
-      display: block;
-      max-width: 100%;
-      border-radius: 8px;
-      margin: 10px 0;
-      border: 1px solid #e5e7eb;
-    }
+    .preview img { display: block; max-width: 100%; border-radius: 8px; margin: 10px 0; border: 1px solid #e5e7eb; }
     pre {
       margin: 0;
       padding: 16px;
@@ -140,12 +154,19 @@
 <body>
   <div class="container">
     <h1>BiliNote Mini</h1>
-    <p class="sub">输入 Bilibili / YouTube 视频链接，自动异步生成带跳转链接与关键帧截图的 Markdown 笔记</p>
+    <p class="sub">v0.4 · 并发分块 + LLM 流式输出 + 字符进度可视化 + Blinker 事件清理</p>
 
     <label for="urlInput">视频 URL</label>
     <div class="row">
       <input id="urlInput" type="text" placeholder="https://www.bilibili.com/video/BVxxxxxxxx" />
       <button id="submitBtn" class="btn-primary">生成笔记</button>
+    </div>
+
+    <div class="controls">
+      <select id="styleSelect" title="笔记风格">
+        <option value="detailed">详细笔记</option>
+      </select>
+      <input id="extrasInput" type="text" placeholder="可选附加要求（如：重点列出代码命令 / 用英文输出）" />
     </div>
 
     <div class="options">
@@ -163,7 +184,13 @@
     <div class="stages" id="stagesBar"></div>
 
     <div class="status-box" id="statusBox">
-      当前状态：<strong>未开始</strong>
+      <div id="statusText">当前状态：<strong>未开始</strong></div>
+      <div class="progress-wrap" id="progressWrap">
+        <div class="progress-track">
+          <div class="progress-fill" id="progressFill"></div>
+        </div>
+        <div class="progress-stats" id="progressStats"></div>
+      </div>
     </div>
 
     <div class="result-header">
@@ -186,13 +213,18 @@
 
     const urlInput = document.getElementById("urlInput");
     const submitBtn = document.getElementById("submitBtn");
+    const styleSelect = document.getElementById("styleSelect");
+    const extrasInput = document.getElementById("extrasInput");
     const linkCheck = document.getElementById("linkCheck");
     const shotCheck = document.getElementById("shotCheck");
     const taskIdInput = document.getElementById("taskIdInput");
     const copyIdBtn = document.getElementById("copyIdBtn");
     const queryBtn = document.getElementById("queryBtn");
     const stagesBar = document.getElementById("stagesBar");
-    const statusBox = document.getElementById("statusBox");
+    const statusText = document.getElementById("statusText");
+    const progressWrap = document.getElementById("progressWrap");
+    const progressFill = document.getElementById("progressFill");
+    const progressStats = document.getElementById("progressStats");
     const metaInfo = document.getElementById("metaInfo");
     const toggleViewBtn = document.getElementById("toggleViewBtn");
     const previewOutput = document.getElementById("previewOutput");
@@ -203,7 +235,7 @@
     let showRaw = false;
 
     function escapeHtml(str) {
-      return str.replace(/[&<>"']/g, (c) => ({
+      return String(str).replace(/[&<>"']/g, (c) => ({
         "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
       }[c]));
     }
@@ -222,6 +254,22 @@
       return html;
     }
 
+    async function loadStyles() {
+      try {
+        const res = await fetch("/api/styles");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data.styles?.length) return;
+        styleSelect.innerHTML = "";
+        data.styles.forEach((s) => {
+          const opt = document.createElement("option");
+          opt.value = s.key;
+          opt.textContent = s.label;
+          styleSelect.appendChild(opt);
+        });
+      } catch (_) {}
+    }
+
     function renderStages(currentStatus) {
       stagesBar.innerHTML = "";
       const currentIdx = STAGES.indexOf(currentStatus);
@@ -231,7 +279,7 @@
         el.className = "stage";
         el.textContent = stage;
         if (currentStatus === "FAILED") {
-          // 保留默认样式，末尾单独追加 FAILED 标签
+          // 末尾单独追加 FAILED
         } else if (currentStatus === "SUCCESS" || (currentIdx >= 0 && idx < currentIdx)) {
           el.classList.add("done");
         } else if (idx === currentIdx) {
@@ -246,6 +294,32 @@
         errTag.textContent = "FAILED";
         stagesBar.appendChild(errTag);
       }
+    }
+
+    function renderProgress(prog, status) {
+      if (!prog) {
+        progressWrap.style.display = "none";
+        return;
+      }
+      progressWrap.style.display = "block";
+      const pct = Math.max(0, Math.min(100, prog.percent ?? 0));
+      progressFill.style.width = `${pct}%`;
+
+      const items = [];
+      items.push(`<span><strong>${pct}%</strong>${status === "SUMMARIZING" ? "（预估）" : ""}</span>`);
+      if (prog.chars_generated !== undefined) {
+        items.push(`<span>已生成 <strong>${prog.chars_generated}</strong> 字符</span>`);
+      }
+      if (prog.speed_cps !== undefined) {
+        items.push(`<span>速度 <strong>${prog.speed_cps}</strong> 字/秒</span>`);
+      }
+      if (prog.elapsed_sec !== undefined) {
+        items.push(`<span>耗时 <strong>${prog.elapsed_sec}s</strong></span>`);
+      }
+      if (prog.chunk_total && prog.chunk_total > 1) {
+        items.push(`<span>分块 <strong>${prog.chunk_done ?? 0}/${prog.chunk_total}</strong></span>`);
+      }
+      progressStats.innerHTML = items.join("");
     }
 
     function stopPolling() {
@@ -263,14 +337,23 @@
         if (!res.ok) {
           stopPolling();
           submitBtn.disabled = false;
-          statusBox.innerHTML = `查询失败（HTTP ${res.status}）：<strong>${escapeHtml(data.detail || "未知错误")}</strong>`;
+          progressWrap.style.display = "none";
+          statusText.innerHTML = `查询失败（HTTP ${res.status}）：<strong>${escapeHtml(data.detail || "未知错误")}</strong>`;
           return;
         }
 
         renderStages(data.status);
-        statusBox.innerHTML =
+        statusText.innerHTML =
           `当前状态：<strong>${escapeHtml(data.status)}</strong>　|　${escapeHtml(data.message || "")}` +
           (data.error ? `<div class="error-text">${escapeHtml(data.error)}</div>` : "");
+        renderProgress(data.progress, data.status);
+
+        // SUMMARIZING 期间实时渲染流式草稿正文
+        if (data.status === "SUMMARIZING" && data.progress?.partial_markdown) {
+          const draft = data.progress.partial_markdown;
+          resultOutput.textContent = draft;
+          previewOutput.innerHTML = renderSimpleMarkdown(draft);
+        }
 
         if (data.status === "SUCCESS" && data.result) {
           stopPolling();
@@ -278,7 +361,7 @@
           const r = data.result;
           const md = r.markdown || "";
           metaInfo.textContent =
-            `标题：${r.title || "-"} ｜ 平台：${r.platform || "-"} ｜ 来源：${r.transcript_source || "-"} ｜ 片段数：${r.segment_count ?? "-"} ｜ 截图：${(r.screenshots || []).length} 张`;
+            `标题：${r.title || "-"} ｜ 风格：${r.style || "-"} ｜ 来源：${r.transcript_source || "-"} ｜ 分块：${r.chunk_count ?? 1} ｜ 截图：${(r.screenshots || []).length} 张`;
           resultOutput.textContent = md;
           previewOutput.innerHTML = renderSimpleMarkdown(md);
         } else if (data.status === "FAILED") {
@@ -288,14 +371,15 @@
       } catch (err) {
         stopPolling();
         submitBtn.disabled = false;
-        statusBox.innerHTML = `<div class="error-text">网络请求异常：${escapeHtml(err.message)}</div>`;
+        statusText.innerHTML = `<div class="error-text">网络请求异常：${escapeHtml(err.message)}</div>`;
       }
     }
 
     function startPolling(taskId) {
       stopPolling();
       fetchStatus(taskId);
-      pollTimer = setInterval(() => fetchStatus(taskId), 2500);
+      // 1 秒轮询（本机开销极低，字符进度和流式预览更丝滑）
+      pollTimer = setInterval(() => fetchStatus(taskId), 1000);
     }
 
     toggleViewBtn.addEventListener("click", () => {
@@ -308,7 +392,7 @@
     submitBtn.addEventListener("click", async () => {
       const videoUrl = urlInput.value.trim();
       if (!videoUrl) {
-        statusBox.innerHTML = `<div class="error-text">请先输入视频 URL</div>`;
+        statusText.innerHTML = `<div class="error-text">请先输入视频 URL</div>`;
         return;
       }
 
@@ -317,7 +401,9 @@
       metaInfo.textContent = "";
       resultOutput.textContent = "等待生成...";
       previewOutput.textContent = "等待生成...";
-      statusBox.innerHTML = "正在提交任务...";
+      progressWrap.style.display = "none";
+      progressFill.style.width = "0%";
+      statusText.innerHTML = "正在提交任务...";
 
       try {
         const res = await fetch("/api/generate_note", {
@@ -325,6 +411,8 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             video_url: videoUrl,
+            style: styleSelect.value,
+            extras: extrasInput.value.trim(),
             enable_link: linkCheck.checked,
             enable_screenshot: shotCheck.checked,
           }),
@@ -334,7 +422,7 @@
         if (!res.ok) {
           submitBtn.disabled = false;
           renderStages("FAILED");
-          statusBox.innerHTML = `<div class="error-text">提交失败（HTTP ${res.status}）：${escapeHtml(data.detail || JSON.stringify(data))}</div>`;
+          statusText.innerHTML = `<div class="error-text">提交失败（HTTP ${res.status}）：${escapeHtml(data.detail || JSON.stringify(data))}</div>`;
           return;
         }
 
@@ -343,7 +431,7 @@
         startPolling(data.task_id);
       } catch (err) {
         submitBtn.disabled = false;
-        statusBox.innerHTML = `<div class="error-text">提交异常：${escapeHtml(err.message)}</div>`;
+        statusText.innerHTML = `<div class="error-text">提交异常：${escapeHtml(err.message)}</div>`;
       }
     });
 
@@ -366,6 +454,7 @@
     });
 
     renderStages("");
+    loadStyles();
   </script>
 </body>
 </html>

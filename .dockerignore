@@ -1,0 +1,14 @@
+.git/
+.gitignore
+.venv/
+__pycache__/
+*.py[cod]
+.vscode/
+.idea/
+
+# 绝不打进镜像的敏感配置与运行时数据
+.env
+.env.*
+*cookies*.txt
+*.cookies
+work/

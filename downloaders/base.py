@@ -170,6 +170,23 @@ class BaseDownloader(ABC):
             raise RuntimeError("该视频不包含音轨，无法进行语音转写")
         return audio_path
 
+    def fetch_video(self, url: str, out_dir: Path) -> Path:
+        """按需下载低清视频流（仅用于 FFmpeg 截图，截完即删）。"""
+        out_dir.mkdir(parents=True, exist_ok=True)
+        opts = {
+            **self._base_opts(),
+            # 截图不需要高码率或音轨，优先 <=480p 单文件 mp4
+            "format": "best[height<=480][ext=mp4]/best[height<=480]/bestvideo[height<=480]/worst",
+            "outtmpl": str(out_dir / "%(id)s_video.%(ext)s"),
+        }
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            video_path = Path(ydl.prepare_filename(info))
+
+        if not video_path.exists() or video_path.stat().st_size == 0:
+            raise RuntimeError(f"视频文件下载失败或为空: {video_path}")
+        return video_path
+
     @abstractmethod
     def build_timestamp_url(self, webpage_url: str, seconds: int) -> str:
         """为 v0.3b 的时间跳转链接预留统一接口。"""

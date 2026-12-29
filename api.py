@@ -1,3 +1,11 @@
+import os
+from fastapi.staticfiles import StaticFiles
+from media import (
+    cleanup_file,
+    format_timestamp_links,
+    has_screenshot_markers,
+    inject_screenshots,
+)
 import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -34,6 +42,10 @@ async def lifespan(app: FastAPI):
 # 如果你刚才安装了 fastapi-offline，把下面几行保留成你现在能打开 /docs 的版本即可
 app = FastAPI(title="BiliNote Mini API", lifespan=lifespan, docs_url=None)
 
+SCREENSHOTS_DIR = WORK_DIR / "screenshots"
+SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/static/screenshots", StaticFiles(directory=SCREENSHOTS_DIR), name="screenshots")
+
 @app.get("/", include_in_schema=False)
 def home():
     return FileResponse(Path(__file__).parent / "index.html")
@@ -58,11 +70,18 @@ app.add_middleware(
 
 class GenerateNoteRequest(BaseModel):
     video_url: str
+    enable_link: bool = True
+    enable_screenshot: bool = False
 
 
-def run_pipeline(task_id: str, video_url: str) -> None:
+def run_pipeline(
+    task_id: str,
+    video_url: str,
+    enable_link: bool = True,
+    enable_screenshot: bool = False,
+) -> None:
+    temp_video: Path | None = None
     try:
-        # A1: PARSING — 匹配平台下载器并读取元信息
         update_status(task_id, TaskStatus.PARSING, "正在解析视频元信息...")
         downloader = get_downloader(video_url)
         meta = downloader.get_meta(video_url)
@@ -71,12 +90,10 @@ def run_pipeline(task_id: str, video_url: str) -> None:
         segments: list[dict] | None = None
         transcript_source = ""
 
-        # 1. 先查本地转录/字幕缓存
         if cache_path.exists():
             segments = json.loads(cache_path.read_text(encoding="utf-8"))
             transcript_source = "cache"
 
-        # 2. A2: 字幕优先（命中则完全跳过音频下载和 Whisper 转写）
         if not segments:
             update_status(task_id, TaskStatus.PARSING, f"正在尝试获取 {meta.platform} 字幕...")
             segments = downloader.fetch_subtitles(video_url, WORK_DIR)
@@ -86,7 +103,6 @@ def run_pipeline(task_id: str, video_url: str) -> None:
                     json.dumps(segments, ensure_ascii=False, indent=2), encoding="utf-8"
                 )
 
-        # 3. 无字幕时优雅降级：下载音频 -> faster-whisper 转写
         if not segments:
             update_status(task_id, TaskStatus.DOWNLOADING, "未获取到字幕，正在降级下载音频...")
             audio_path = downloader.fetch_audio(video_url, WORK_DIR)
@@ -99,10 +115,30 @@ def run_pipeline(task_id: str, video_url: str) -> None:
             )
 
         update_status(task_id, TaskStatus.SUMMARIZING, "正在调用 LLM 生成笔记...")
-        markdown = summarize(meta.title, segments)
+        markdown = summarize(
+            meta.title,
+            segments,
+            enable_link=enable_link,
+            enable_screenshot=enable_screenshot,
+        )
 
-        update_status(task_id, TaskStatus.FORMATTING, "正在格式化输出...")
-        # （下一步 v0.3b 在这里实装：时间跳转链接 + FFmpeg 关键帧截图）
+        # A3 + A4: FORMATTING 阶段（先截图再替换链接）
+        update_status(task_id, TaskStatus.FORMATTING, "正在处理时间跳转链接与关键帧截图...")
+        screenshots: list[str] = []
+        if enable_screenshot and has_screenshot_markers(markdown):
+            temp_video = downloader.fetch_video(video_url, WORK_DIR)
+            public_base = os.getenv("PUBLIC_BASE_URL", "http://127.0.0.1:8483")
+            markdown, screenshots = inject_screenshots(
+                markdown=markdown,
+                video_path=temp_video,
+                task_id=task_id,
+                screenshots_root=SCREENSHOTS_DIR,
+                public_base_url=public_base,
+                duration=meta.duration,
+            )
+
+        if enable_link:
+            markdown = format_timestamp_links(markdown, downloader, meta.webpage_url)
 
         update_status(task_id, TaskStatus.SAVING, "正在保存结果...")
         out_md = WORK_DIR / f"{task_id}.md"
@@ -111,19 +147,23 @@ def run_pipeline(task_id: str, video_url: str) -> None:
         update_status(
             task_id,
             TaskStatus.SUCCESS,
-            f"生成完成（文本来源：{transcript_source}）",
+            f"生成完成（来源：{transcript_source}，截图：{len(screenshots)} 张）",
             result={
                 "title": meta.title,
                 "platform": meta.platform,
                 "video_id": meta.video_id,
                 "transcript_source": transcript_source,
                 "segment_count": len(segments),
+                "screenshots": screenshots,
                 "markdown": markdown,
                 "markdown_path": str(out_md),
             },
         )
     except Exception as exc:
         update_status(task_id, TaskStatus.FAILED, "任务执行失败", error=str(exc))
+    finally:
+        # 无论成功或失败，自动清理临时低清视频文件
+        cleanup_file(temp_video)
 
 
 @app.get("/api/sys_health")

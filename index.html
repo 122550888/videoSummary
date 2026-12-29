@@ -25,6 +25,22 @@
     .sub { margin: 0 0 24px; color: #6b7280; font-size: 14px; }
     label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: #374151; }
     .row { display: flex; gap: 10px; margin-bottom: 18px; }
+    .options {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+      margin: -6px 0 18px;
+      font-size: 13px;
+      color: #374151;
+    }
+    .options label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0;
+      font-weight: 500;
+      cursor: pointer;
+    }
     input[type="text"] {
       flex: 1;
       padding: 10px 12px;
@@ -47,6 +63,7 @@
     button:disabled { opacity: 0.5; cursor: not-allowed; }
     .btn-primary { background: #2563eb; color: #fff; }
     .btn-secondary { background: #e5e7eb; color: #1f2937; }
+    .btn-sm { padding: 6px 12px; font-size: 12px; }
     .stages {
       display: flex;
       flex-wrap: wrap;
@@ -74,7 +91,35 @@
     }
     .error-text { color: #b91c1c; white-space: pre-wrap; margin-top: 6px; }
     .meta { color: #4b5563; font-size: 12px; margin-bottom: 8px; }
-    .result-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+    .result-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+    .result-actions { display: flex; gap: 8px; }
+    .preview {
+      padding: 18px 20px;
+      border-radius: 8px;
+      border: 1px solid #e5e7eb;
+      background: #fff;
+      font-size: 14px;
+      line-height: 1.75;
+      min-height: 140px;
+      max-height: 560px;
+      overflow-y: auto;
+      word-break: break-word;
+    }
+    .preview h1, .preview h2, .preview h3 { margin: 14px 0 6px; }
+    .preview a { color: #2563eb; text-decoration: none; font-weight: 500; }
+    .preview a:hover { text-decoration: underline; }
+    .preview img {
+      display: block;
+      max-width: 100%;
+      border-radius: 8px;
+      margin: 10px 0;
+      border: 1px solid #e5e7eb;
+    }
     pre {
       margin: 0;
       padding: 16px;
@@ -87,7 +132,7 @@
       white-space: pre-wrap;
       word-break: break-word;
       min-height: 140px;
-      max-height: 520px;
+      max-height: 560px;
       overflow-y: auto;
     }
   </style>
@@ -95,12 +140,17 @@
 <body>
   <div class="container">
     <h1>BiliNote Mini</h1>
-    <p class="sub">输入 Bilibili / YouTube 视频链接，自动异步生成 Markdown 笔记（每 2.5 秒自动轮询状态）</p>
+    <p class="sub">输入 Bilibili / YouTube 视频链接，自动异步生成带跳转链接与关键帧截图的 Markdown 笔记</p>
 
     <label for="urlInput">视频 URL</label>
     <div class="row">
       <input id="urlInput" type="text" placeholder="https://www.bilibili.com/video/BVxxxxxxxx" />
       <button id="submitBtn" class="btn-primary">生成笔记</button>
+    </div>
+
+    <div class="options">
+      <label><input id="linkCheck" type="checkbox" checked /> 时间戳跳转链接</label>
+      <label><input id="shotCheck" type="checkbox" /> 自动截取关键帧（FFmpeg）</label>
     </div>
 
     <label for="taskIdInput">任务 ID（提交后自动输出，也可粘贴旧 ID 手动查询）</label>
@@ -118,10 +168,14 @@
 
     <div class="result-header">
       <label style="margin:0;">生成结果（Markdown）</label>
-      <button id="copyMdBtn" class="btn-secondary" style="padding:6px 12px;font-size:12px;">复制 Markdown</button>
+      <div class="result-actions">
+        <button id="toggleViewBtn" class="btn-secondary btn-sm">切换源码</button>
+        <button id="copyMdBtn" class="btn-secondary btn-sm">复制 Markdown</button>
+      </div>
     </div>
     <div class="meta" id="metaInfo"></div>
-    <pre id="resultOutput">暂无结果</pre>
+    <div id="previewOutput" class="preview">暂无结果</div>
+    <pre id="resultOutput" style="display:none;">暂无结果</pre>
   </div>
 
   <script>
@@ -132,16 +186,41 @@
 
     const urlInput = document.getElementById("urlInput");
     const submitBtn = document.getElementById("submitBtn");
+    const linkCheck = document.getElementById("linkCheck");
+    const shotCheck = document.getElementById("shotCheck");
     const taskIdInput = document.getElementById("taskIdInput");
     const copyIdBtn = document.getElementById("copyIdBtn");
     const queryBtn = document.getElementById("queryBtn");
     const stagesBar = document.getElementById("stagesBar");
     const statusBox = document.getElementById("statusBox");
     const metaInfo = document.getElementById("metaInfo");
+    const toggleViewBtn = document.getElementById("toggleViewBtn");
+    const previewOutput = document.getElementById("previewOutput");
     const resultOutput = document.getElementById("resultOutput");
     const copyMdBtn = document.getElementById("copyMdBtn");
 
     let pollTimer = null;
+    let showRaw = false;
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[c]));
+    }
+
+    function renderSimpleMarkdown(md) {
+      let html = escapeHtml(md);
+      html = html.replace(/!\[([^\]]*)\]\(((?:https?:\/\/|\/static\/)[^\s)]+)\)/g,
+        '<img alt="$1" src="$2" loading="lazy" />');
+      html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+        '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      html = html.replace(/^### (.+)$/gm, "<h3>$1</h3>");
+      html = html.replace(/^## (.+)$/gm, "<h2>$1</h2>");
+      html = html.replace(/^# (.+)$/gm, "<h1>$1</h1>");
+      html = html.replace(/\n/g, "<br />");
+      return html;
+    }
 
     function renderStages(currentStatus) {
       stagesBar.innerHTML = "";
@@ -152,7 +231,7 @@
         el.className = "stage";
         el.textContent = stage;
         if (currentStatus === "FAILED") {
-          // 保留默认样式，单独追加 FAILED 标签
+          // 保留默认样式，末尾单独追加 FAILED 标签
         } else if (currentStatus === "SUCCESS" || (currentIdx >= 0 && idx < currentIdx)) {
           el.classList.add("done");
         } else if (idx === currentIdx) {
@@ -183,22 +262,25 @@
         const data = await res.json();
         if (!res.ok) {
           stopPolling();
-          statusBox.innerHTML = `查询失败（HTTP ${res.status}）：<strong>${data.detail || "未知错误"}</strong>`;
+          submitBtn.disabled = false;
+          statusBox.innerHTML = `查询失败（HTTP ${res.status}）：<strong>${escapeHtml(data.detail || "未知错误")}</strong>`;
           return;
         }
 
         renderStages(data.status);
         statusBox.innerHTML =
-          `当前状态：<strong>${data.status}</strong>　|　${data.message || ""}` +
-          (data.error ? `<div class="error-text">${data.error}</div>` : "");
+          `当前状态：<strong>${escapeHtml(data.status)}</strong>　|　${escapeHtml(data.message || "")}` +
+          (data.error ? `<div class="error-text">${escapeHtml(data.error)}</div>` : "");
 
         if (data.status === "SUCCESS" && data.result) {
           stopPolling();
           submitBtn.disabled = false;
           const r = data.result;
+          const md = r.markdown || "";
           metaInfo.textContent =
-            `标题：${r.title || "-"} ｜ 平台：${r.platform || "-"} ｜ 文本来源：${r.transcript_source || "-"} ｜ 片段数：${r.segment_count ?? "-"}`;
-          resultOutput.textContent = r.markdown || "";
+            `标题：${r.title || "-"} ｜ 平台：${r.platform || "-"} ｜ 来源：${r.transcript_source || "-"} ｜ 片段数：${r.segment_count ?? "-"} ｜ 截图：${(r.screenshots || []).length} 张`;
+          resultOutput.textContent = md;
+          previewOutput.innerHTML = renderSimpleMarkdown(md);
         } else if (data.status === "FAILED") {
           stopPolling();
           submitBtn.disabled = false;
@@ -206,7 +288,7 @@
       } catch (err) {
         stopPolling();
         submitBtn.disabled = false;
-        statusBox.innerHTML = `<div class="error-text">网络请求异常：${err.message}</div>`;
+        statusBox.innerHTML = `<div class="error-text">网络请求异常：${escapeHtml(err.message)}</div>`;
       }
     }
 
@@ -215,6 +297,13 @@
       fetchStatus(taskId);
       pollTimer = setInterval(() => fetchStatus(taskId), 2500);
     }
+
+    toggleViewBtn.addEventListener("click", () => {
+      showRaw = !showRaw;
+      resultOutput.style.display = showRaw ? "block" : "none";
+      previewOutput.style.display = showRaw ? "none" : "block";
+      toggleViewBtn.textContent = showRaw ? "切换预览" : "切换源码";
+    });
 
     submitBtn.addEventListener("click", async () => {
       const videoUrl = urlInput.value.trim();
@@ -227,20 +316,25 @@
       submitBtn.disabled = true;
       metaInfo.textContent = "";
       resultOutput.textContent = "等待生成...";
+      previewOutput.textContent = "等待生成...";
       statusBox.innerHTML = "正在提交任务...";
 
       try {
         const res = await fetch("/api/generate_note", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ video_url: videoUrl }),
+          body: JSON.stringify({
+            video_url: videoUrl,
+            enable_link: linkCheck.checked,
+            enable_screenshot: shotCheck.checked,
+          }),
         });
         const data = await res.json();
 
         if (!res.ok) {
           submitBtn.disabled = false;
           renderStages("FAILED");
-          statusBox.innerHTML = `<div class="error-text">提交失败（HTTP ${res.status}）：${data.detail || JSON.stringify(data)}</div>`;
+          statusBox.innerHTML = `<div class="error-text">提交失败（HTTP ${res.status}）：${escapeHtml(data.detail || JSON.stringify(data))}</div>`;
           return;
         }
 
@@ -249,7 +343,7 @@
         startPolling(data.task_id);
       } catch (err) {
         submitBtn.disabled = false;
-        statusBox.innerHTML = `<div class="error-text">提交异常：${err.message}</div>`;
+        statusBox.innerHTML = `<div class="error-text">提交异常：${escapeHtml(err.message)}</div>`;
       }
     });
 

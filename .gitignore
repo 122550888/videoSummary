@@ -1,0 +1,24 @@
+# 敏感配置与登录态（绝不提交！）
+.env
+.env.*
+!.env.example
+*cookies*.txt
+*.cookies
+
+# Python 虚拟环境与缓存
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# 运行时产物（音视频、字幕、状态快照、笔记）
+work/
+*.status.json
+*.status.tmp
+*.transcript.json
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

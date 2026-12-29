@@ -1,7 +1,7 @@
 import re
 import subprocess
 from pathlib import Path
-from downloaders.base import BaseDownloader
+from app.downloaders.base import BaseDownloader
 
 SCREENSHOT_RE = re.compile(
     r"\*?\[Screenshot:(\d{1,2}(?::\d{2}){1,2}|\d+s)\]",

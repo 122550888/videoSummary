@@ -1,7 +1,7 @@
 from urllib.parse import urlparse
-from downloaders.base import BaseDownloader
-from downloaders.bilibili import BilibiliDownloader
-from downloaders.youtube import YouTubeDownloader
+from app.downloaders.base import BaseDownloader
+from app.downloaders.bilibili import BilibiliDownloader
+from app.downloaders.youtube import YouTubeDownloader
 
 _BILI_HOSTS = ("bilibili.com", "b23.tv")
 _YT_HOSTS = ("youtube.com", "youtu.be")

@@ -1,5 +1,5 @@
 import os
-from prompt_builder import format_mmss
+from app.gpt.prompt_builder import format_mmss
 
 
 def get_chunk_max_chars() -> int:

@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from downloaders.base import BaseDownloader
+from app.downloaders.base import BaseDownloader
 
 
 class YouTubeDownloader(BaseDownloader):

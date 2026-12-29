@@ -6,8 +6,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI, RateLimitError
 
-from chunker import chunk_segments
-from prompt_builder import (
+from app.gpt.chunker import chunk_segments
+from app.gpt.prompt_builder import (
     build_chunk_map_prompt,
     build_chunk_reduce_prompt,
     build_direct_prompt,
@@ -85,17 +85,23 @@ def summarize(
     enable_link: bool = True,
     enable_screenshot: bool = False,
     on_progress: ProgressCallback | None = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    model: str | None = None,
 ) -> tuple[str, int, dict]:
     """
     返回 (markdown, chunk_count, stats)。
-    - 短视频（1 块）：流式直出，实时吐字符进度 + 草稿正文
-    - 长视频（>1 块）：Map 并发提取（更快）+ Reduce 流式汇总
+    - 支持动态传入 api_key / base_url / model（来自 SQLite），未传时退回 .env
     """
+    final_key = api_key if api_key is not None else os.environ["LLM_API_KEY"]
+    final_base = base_url if base_url is not None else os.environ["LLM_BASE_URL"]
+    final_model = model if model is not None else os.environ["LLM_MODEL"]
+
     client = OpenAI(
-        api_key=os.environ["LLM_API_KEY"],
-        base_url=os.environ["LLM_BASE_URL"],
+        api_key=final_key,
+        base_url=final_base,
     )
-    model = os.environ["LLM_MODEL"]
+    model = final_model
 
     chunks = chunk_segments(segments)
     if not chunks:

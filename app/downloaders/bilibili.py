@@ -1,5 +1,5 @@
 import os
-from downloaders.base import BaseDownloader
+from app.downloaders.base import BaseDownloader
 
 
 class BilibiliDownloader(BaseDownloader):

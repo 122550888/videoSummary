@@ -1,8 +1,8 @@
 # BiliNote Mini
 
-受 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote) 启发的学习复现项目，以渐进式方式手写拆解 AI 视频笔记工具的核心架构（核心管道 → 异步状态机 → 可插拔下载器 → 字幕优先降级 → 富媒体后处理 → 流式进度与工程健壮性 → SQLite 持久化与多模型管理 → 分层架构重构 → RAG 视频问答与脑图视图）。
+受 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote) 启发的学习复现项目，以渐进式方式手写拆解 AI 视频笔记工具的核心架构（核心管道 → 异步状态机 → 可插拔下载器 → 字幕优先降级 → 富媒体后处理 → 流式进度与工程健壮性 → SQLite 持久化与多模型管理 → 分层架构重构 → 单视频/跨视频 RAG 知识库问答与脑图视图）。
 
-## 当前已实现功能（v0.6）
+## 当前已实现功能（v0.6b）
 
 - **分层包结构（对齐原版 `BiliNote/backend/app/`）**：`main.py` 薄入口 + `routers` / `services` / `downloaders` / `transcriber` / `gpt` / `db` 六层清晰解耦
 - **可插拔下载层**：`BaseDownloader` 抽象基类 + `BilibiliDownloader` / `YouTubeDownloader` 工厂分发，支持防 SSRF 域名白名单校验及按需下载 `<=480p` 低清视频流
@@ -21,11 +21,12 @@
   - **历史任务管理**：刷新不丢失、点击秒开历史笔记、一键删除并同步清理 `.md` / `.status.json` / 截图目录 / 问答索引
   - **多供应商/模型热切换**：首次启动自动从 `.env` 种子化默认供应商与模型；网页在线增删供应商/模型、切换默认模型，无需改 `.env` 重启
   - **API Key 安全脱敏**：所有接口统一掩码返回（如 `sk-****abcd`），录入时前置校验纯 ASCII 字符
-- **RAG 单视频 AI 问答（零重型向量库依赖）**：
+- **单视频 RAG 问答 + 跨视频全局知识库（零重型向量库依赖）**：
   - **滑窗切片 + 中英 BM25 检索**：持久化为 `work/indexes/{task_id}.index.json`（开启 `allow_nan=False` 防异常浮点污染）
-  - **Function Calling 3 工具**：内置 `lookup_transcript`、`get_video_info`、`get_note_content`（最多 3 轮防死循环），对不支持 `tools` 的模型自动降级为纯 RAG 问答
-  - **过程透明可视化**：对话气泡下方展示模式标签、工具调用记录与命中时间戳引用
-- **双栏零依赖 Web 工作台**：左侧历史任务侧边栏 + 右侧工作台（模型/风格选择、附加要求、供应商/模型管理面板、`1s` 轮询进度条），支持 **4 视图切换：`预览` | `源码` | `脑图`（100% 离线可折叠树形导图）| `AI 问答`**
+  - **单视频模式**：内置 `lookup_transcript`、`get_video_info`、`get_note_content` 三工具（最多 3 轮防死循环），对不支持 `tools` 的模型自动降级为纯 RAG
+  - **跨视频知识库模式（v0.6b）**：重算全局 `df` / `avgdl` 保证长短视频打分公平可比；按 `video_id` 去重（保留最新 `SUCCESS` 笔记）并限制单视频占坑上限（`max_per_video=2`）；内置 `list_videos`、`search_all_videos`、`get_video_note` 三工具及零 LLM 成本纯检索接口 `/api/chat/search_all`
+  - **可点击溯源与过程可视化**：对话气泡下方展示模式标签、工具调用记录与来源引用徽章，点击跨视频引用直接跳转回对应历史笔记
+- **双栏零依赖 Web 工作台**：左侧历史任务侧边栏 + 右侧工作台（模型/风格选择、附加要求、供应商/模型管理面板、`1s` 轮询进度条），支持 **4 视图切换：`预览` | `源码` | `脑图`（100% 离线可折叠树形导图）| `AI 问答`（支持「当前视频 / 全部视频」切换）**
 
 ## 环境要求
 
@@ -92,29 +93,28 @@ uv run uvicorn main:app --reload --port 8483
     ```
   - `GET /api/task_status/{task_id}`：查询实时状态、`progress`（`chars_generated`、`speed_cps`、`elapsed_sec`、`percent`、`partial_markdown`）及最终 `result`
   - `GET /api/tasks`、`GET /api/tasks/{task_id}`、`DELETE /api/tasks/{task_id}`
-- **RAG 视频问答（`app/routers/chat.py`）**
-  - `POST /api/chat/index/{task_id}?force=false`：构建/重建单视频 BM25 索引
-  - `GET /api/chat/status/{task_id}`：查询索引状态与切片数量
-  - `POST /api/chat/ask`：发起多轮问答（请求体：`{task_id, question, history, model_id}`；返回：`answer`、`citations`、`tool_calls`、`mode`、`model_name`）
+- **RAG 单视频与跨视频知识库问答（`app/routers/chat.py`）**
+  - 单视频：`POST /api/chat/index/{task_id}?force=false`、`GET /api/chat/status/{task_id}`、`POST /api/chat/ask`
+  - 跨视频知识库：`POST /api/chat/index_all?force=false`、`GET /api/chat/kb_status`、`POST /api/chat/search_all`（纯 BM25 检索，零 LLM 成本）、`POST /api/chat/ask_all`
 
 ## 目录结构
 
 ```text
 ├── main.py                      # 薄入口：FastAPI、lifespan、CORS、静态挂载与路由注册
 ├── frontend/
-│   └── index.html               # 双栏单页工作台（历史栏、模型管理、4 视图切换）
+│   └── index.html               # 双栏单页工作台（历史栏、模型管理、4 视图与双模式问答）
 └── app/
     ├── routers/                 # 接口层（仅负责路由、校验与 HTTP 状态码）
     │   ├── note.py              # 笔记生成、风格、状态查询与历史 CRUD
     │   ├── llm_config.py        # 供应商与模型管理接口
-    │   └── chat.py              # RAG 索引与问答接口
+    │   └── chat.py              # 单视频 RAG 与跨视频知识库检索/问答接口
     ├── services/                # 业务编排与事件层
     │   ├── pipeline.py          # 核心流水线、ThreadPoolExecutor 与 video_id 并发锁
     │   ├── task_store.py        # 8 阶段状态枚举与原子 JSON 快照（含 Windows 重试）
     │   ├── events.py            # Blinker 生命周期事件与临时媒体清理
     │   ├── media.py             # FORMATTING 后处理：FFmpeg 截帧与跳转链接替换
-    │   ├── vector_store.py      # 滑窗切片与中英 BM25 检索引擎（allow_nan=False）
-    │   └── chat_service.py      # RAG + Function Calling 3 工具与兼容降级
+    │   ├── vector_store.py      # 滑窗切片、单视频/跨视频全局 BM25 检索（allow_nan=False）
+    │   └── chat_service.py      # 单视频与跨视频 RAG + Function Calling 6 工具与降级
     ├── downloaders/             # 下载适配层
     │   ├── __init__.py          # URL 校验（防 SSRF）与工厂函数
     │   ├── base.py              # BaseDownloader、VTT/SRT 解析与音视频下载
@@ -130,7 +130,9 @@ uv run uvicorn main:app --reload --port 8483
         └── sqlite.py            # SQLite 引擎（WAL/外键）、三表 DAO、Key 脱敏与种子化
 ```
 
-> 运行时产物（`work/` 下的 `bili_note.db`、`tasks/`、`subs/`、`screenshots/`、`indexes/`、`*.transcript.json`、`*.md`）以及 `.env`、`*cookies*.txt` 均已在 `.gitignore` 中忽略，请勿手动强制提交。
+> **说明**：当前检索层使用零依赖 BM25（擅长专有名词、命令与字面匹配）；后续如需语义同义词召回，只需替换 `app/services/vector_store.py` 接入 Embedding 向量 + BM25 混合检索（RRF 融合），上层接口与前端无需大改。
+>
+> **安全提示**：运行时产物（`work/` 下的 `bili_note.db`、`tasks/`、`subs/`、`screenshots/`、`indexes/`、`*.transcript.json`、`*.md`）以及 `.env`、`*cookies*.txt` 均已在 `.gitignore` 中忽略，请勿手动强制提交。
 
 ## 路线图
 
@@ -153,7 +155,7 @@ flowchart LR
 - [x] **v0.4 工程健壮性与流式进度**（多风格 Prompt + 并发分块摘要 + 流式字符进度 + Blinker 清理 + 并发锁）
 - [x] **v0.5 数据持久化、多模型管理与分层重构**（SQLite 三表 + 历史侧边栏 + 供应商/模型热切换 + `app/` 六层结构）
 - [x] **v0.6 单视频 RAG 问答与离线脑图**（BM25 检索 + Function Calling 3 工具 + 自动降级 + 可折叠树形导图）
-- [ ] **v0.6b 跨视频知识库检索**（全局 BM25 / Embedding 混合检索 + 多视频引用对比）
+- [x] **v0.6b 跨视频全局知识库检索**（全局 IDF/avgdl BM25 + `video_id` 去重 + 跨视频 3 工具 + 可点击溯源引用）
 - [ ] **v0.7 容器化部署**（Dockerfile + docker-compose + Nginx 反向代理）
 
 <details>
@@ -166,7 +168,7 @@ flowchart LR
 - [x] **v0.4**：5 种 Prompt 风格 + `extras`、并发 Map-Reduce 分块摘要、`stream=True` 流式输出 + 节流快照 + 字符/速度进度条、Blinker 事件清理、按 `video_id` 并发互斥锁
 - [x] **v0.5**：SQLite 三表（`video_tasks` / `providers` / `models`）、WAL 模式与外键级联、`.env` 自动种子化、API Key 脱敏、历史任务侧边栏、网页在线切换/管理供应商与模型、重构为 `main.py` + `frontend/` + `app/` 六层结构
 - [x] **v0.6**：中英 BM25 滑窗索引（`allow_nan=False`）、`lookup_transcript` / `get_video_info` / `get_note_content` 三工具 + 不支持 `tools` 模型的纯 RAG 降级、工具调用与引用可视化、离线可折叠脑图、删任务同步清索引
-- [ ] **v0.6b**：`search_all_tasks` 跨视频检索与提问、可选 Embedding 向量 + BM25 混合检索（RRF 融合）
+- [x] **v0.6b**：`search_all()` 全局重算 `df`/`avgdl` + `video_id` 去重 + 单视频上限 `max_per_video=2`、`list_videos` / `search_all_videos` / `get_video_note` 三工具、`POST /api/chat/search_all` 纯检索接口、可点击跳回原笔记的溯源标签
 - [ ] **v0.7**：多阶段 `Dockerfile`、`docker-compose.yml` 与 `nginx` 反代配置（对齐原版部署编排）
 
 </details>

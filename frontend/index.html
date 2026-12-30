@@ -81,6 +81,10 @@
     .anim-toggle.off { background: #f2ece4; color: var(--muted); border-color: var(--line); box-shadow: none; }
     .graph-link-btn { display: inline-flex; align-items: center; gap: 4px; padding: 6px 11px; font-size: 12px; font-weight: 600; border-radius: 999px; background: var(--accent-soft); border: 1.5px solid var(--ink); color: var(--ink); text-decoration: none; box-shadow: 1.5px 2px 0 rgba(45,41,38,0.1); transition: transform .12s, background .15s; }
     .graph-link-btn:hover { transform: translateY(-1px); background: #fff; }
+    .quit-btn { display: inline-flex; align-items: center; gap: 4px; padding: 6px 11px; font-size: 12px; font-weight: 600; border-radius: 999px; background: #fff; border: 1.5px solid var(--ink); color: var(--ink); cursor: pointer; box-shadow: 1.5px 2px 0 rgba(45,41,38,0.1); transition: transform .12s, background .15s; }
+    .quit-btn:hover { transform: translateY(-1px); background: #fdecec; }
+    .quit-btn[hidden] { display: none; }
+    .quit-btn:disabled { opacity: .6; cursor: default; transform: none; }
 
     label { display: block; font-size: 12.5px; font-weight: 700; margin-bottom: 6px; color: var(--ink); }
     .row { display: flex; gap: 10px; margin-bottom: 14px; }
@@ -90,6 +94,9 @@
     .options { display: flex; flex-wrap: wrap; gap: 18px; margin: 0 0 14px; font-size: 13px; color: var(--ink); }
     .options label { display: flex; align-items: center; gap: 6px; margin: 0; font-weight: 500; cursor: pointer; }
     .options input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; }
+    .subtitle-actions { display: inline-flex; align-items: center; gap: 10px; margin-left: auto; }
+    .subtitle-actions a { font-weight: 600; font-size: 12px; color: var(--ink); text-decoration: none; padding: 3px 9px; border: 1.5px dashed var(--line); border-radius: 8px; transition: background .15s; }
+    .subtitle-actions a:hover { background: rgba(232,141,79,0.14); }
 
     input[type="text"], input[type="password"] { flex: 1; padding: 10px 13px; border: 1.5px solid var(--line); border-radius: 10px; font-size: 14px; background: #fff; color: var(--ink); outline: none; transition: border-color .15s, box-shadow .15s; }
     input[type="text"]:focus, input[type="password"]:focus, select:focus { border-color: var(--ink); box-shadow: 0 0 0 3px rgba(232,141,79,0.22); }
@@ -385,7 +392,7 @@
             </svg>
           </button>
           <div class="brand-title">
-            <h1>BiliNote Mini <span class="ver-tag">v0.9</span></h1>
+            <h1>BiliNote Mini <span class="ver-tag">v1.0.0</span></h1>
             <p class="sub">小狗陪你做知识导图 · 历史直达脑图 / 重命名 / 笔记串联 / 书签标注</p>
           </div>
         </div>
@@ -394,6 +401,8 @@
             <input id="defaultMindmapCheck" type="checkbox" checked style="accent-color:var(--accent);" /> 打开历史直达脑图
           </label>
           <a href="/graph.html" class="graph-link-btn" title="打开知识图谱画布，串联所有笔记">🕸 知识图谱</a>
+          <a href="/logs.html" target="_blank" rel="noopener" class="graph-link-btn" title="查看当前运行日志，定位报错（任务进度 / 转写 / LLM 异常）">📜 日志</a>
+          <button id="quitBtn" class="quit-btn" type="button" hidden title="停止本地服务并退出程序（仅桌面版显示）">⏻ 退出</button>
           <button id="animToggleBtn" class="anim-toggle" type="button">🐾 动效：开</button>
         </div>
       </header>
@@ -413,6 +422,12 @@
       <div class="options">
         <label><input id="linkCheck" type="checkbox" checked /> 时间戳跳转链接</label>
         <label><input id="shotCheck" type="checkbox" /> 自动截取关键帧（FFmpeg）</label>
+        <label><input id="correctCheck" type="checkbox" /> LLM 自动纠错（错别字 / 口误 / 口头禅）</label>
+        <span class="subtitle-actions">
+          <a id="srtLink" href="#" hidden title="下载当前笔记的 SRT 字幕">⬇ SRT</a>
+          <a id="lrcLink" href="#" hidden title="下载当前笔记的 LRC 歌词">⬇ LRC</a>
+          <a id="transcriptLink" href="#" hidden title="下载 Markdown 逐字稿">⬇ 逐字稿</a>
+        </span>
       </div>
 
       <details class="settings" id="settingsPanel">
@@ -766,6 +781,13 @@
     }
     function escapeRegExp(str) {
       return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+    // fetch 抛 TypeError（Chrome: Failed to fetch / Firefox: NetworkError when attempting to fetch resource）
+    // 基本意味着本地服务已退出或连接被重置，补一句可操作的提示
+    function netErrorText(err) {
+      const msg = err && err.message ? err.message : String(err);
+      const isNet = err instanceof TypeError || /networkerror|failed to fetch|network request failed|load failed/i.test(msg);
+      return isNet ? `${msg}（本地服务可能已退出，请重新启动 BiliNoteMini.exe 后刷新页面；错误详情见「📜 日志」或 work\\server.log）` : msg;
     }
 
     function showCfgMsg(text, isErr = false) {
@@ -1353,7 +1375,7 @@
         store.push({ role: "assistant", content: data.answer || "", meta: data });
         refreshChatIndexStatus();
       } catch (err) {
-        loadingDiv.remove(); appendChatBubble("assistant", `网络异常：${err.message}`);
+        loadingDiv.remove(); appendChatBubble("assistant", `网络异常：${netErrorText(err)}`);
       } finally { chatSendBtn.disabled = false; }
     }
     chatSendBtn.addEventListener("click", sendChatQuestion);
@@ -1388,6 +1410,8 @@
       metaInfo.textContent = "";
       linkCheck.checked = true;
       shotCheck.checked = false;
+      $("correctCheck").checked = false;
+      $("srtLink").hidden = $("lrcLink").hidden = $("transcriptLink").hidden = true;
       linksPanel.classList.remove("show");
       showTitleBar(false);
       renderLinksPanel();
@@ -1565,6 +1589,7 @@
           statusText.innerHTML = `当前状态：<strong>SUCCESS</strong>　|　已加载历史笔记（书签 ${currentAnnotations.length} 个 · 关联 ${currentLinks.length} 篇）`;
           metaInfo.textContent = `模型：${data.model_name || "-"} ｜ 风格：${data.style || "-"} ｜ 来源：${data.transcript_source || "-"} ｜ 分块：${data.chunk_count ?? 1} ｜ 截图：${(data.screenshots || []).length} 张`;
           setNoteContent(data.markdown || "", currentTitle);
+          setSubtitleLinks(taskId, true);
           if (defaultMindmapCheck.checked) switchView("mindmap");
           else switchView("preview");
         } else {
@@ -1573,8 +1598,18 @@
           setNoteContent("", currentTitle);
         }
       } catch (err) {
-        statusText.innerHTML = `<div class="error-text">读取异常：${escapeHtml(err.message)}</div>`;
+        statusText.innerHTML = `<div class="error-text">读取异常：${escapeHtml(netErrorText(err))}</div>`;
       }
+    }
+
+    function setSubtitleLinks(taskId, show) {
+      const base = `/api/tasks/${encodeURIComponent(taskId)}/transcript/download`;
+      [["srtLink", "srt"], ["lrcLink", "lrc"], ["transcriptLink", "md"]].forEach(([id, fmt]) => {
+        const el = $(id);
+        if (!el) return;
+        el.hidden = !show;
+        el.href = `${base}?fmt=${fmt}`;
+      });
     }
 
     async function removeHistoryTask(taskId) {
@@ -1691,7 +1726,7 @@
         }
       } catch (err) {
         stopPolling(); submitBtn.disabled = false; setPuppyMood("FAILED");
-        statusText.innerHTML = `<div class="error-text">网络请求异常：${escapeHtml(err.message)}</div>`;
+        statusText.innerHTML = `<div class="error-text">网络请求异常：${escapeHtml(netErrorText(err))}</div>`;
       }
     }
 
@@ -1714,6 +1749,7 @@
           body: JSON.stringify({
             video_url: videoUrl, style: styleSelect.value, extras: extrasInput.value.trim(),
             enable_link: linkCheck.checked, enable_screenshot: shotCheck.checked,
+            auto_correct: $("correctCheck").checked, export_srt: true,
             model_id: modelSelect.value ? Number(modelSelect.value) : null,
           }),
         });
@@ -1727,7 +1763,7 @@
         resetChatForTask(); renderStages(data.status); startPolling(data.task_id); loadHistory();
       } catch (err) {
         submitBtn.disabled = false; setPuppyMood("FAILED");
-        statusText.innerHTML = `<div class="error-text">提交异常：${escapeHtml(err.message)}</div>`;
+        statusText.innerHTML = `<div class="error-text">提交异常：${escapeHtml(netErrorText(err))}</div>`;
       }
     });
 
@@ -1746,7 +1782,31 @@
       copyMdBtn.textContent = "已复制"; setTimeout(() => (copyMdBtn.textContent = "复制 Markdown"), 1200);
     });
 
+    // 桌面版（打包 exe）专属：显示「退出」按钮，调用本地接口优雅停止服务
+    async function setupDesktopQuit() {
+      try {
+        const res = await fetch("/api/sys_health");
+        if (!res.ok) return;
+        const info = await res.json();
+        if (info.version) {
+          const tag = document.querySelector(".ver-tag");
+          if (tag) tag.textContent = `v${info.version}`;
+        }
+        if (!info.desktop) return;
+        const btn = document.getElementById("quitBtn");
+        btn.hidden = false;
+        btn.addEventListener("click", async () => {
+          if (!confirm("退出 BiliNote Mini？退出后本地服务停止，需要重新双击程序启动。")) return;
+          btn.disabled = true;
+          btn.textContent = "正在退出…";
+          try { await fetch("/api/sys_shutdown", { method: "POST" }); } catch (e) {}
+          document.body.innerHTML = '<div style="min-height:70vh;display:flex;align-items:center;justify-content:center;padding:32px;"><div style="max-width:420px;text-align:center;background:#fff;border:1.5px solid var(--ink);border-radius:16px;padding:28px 26px;box-shadow:3px 4px 0 rgba(45,41,38,0.12);"><div style="font-size:34px;line-height:1;">🐾</div><h2 style="margin:10px 0 6px;font-size:17px;">BiliNote Mini 已退出</h2><p style="margin:0;color:var(--muted);font-size:13px;">本地服务已停止，现在可以关闭这个页面了。<br>下次使用重新双击 BiliNoteMini.exe 即可。</p></div></div>';
+        });
+      } catch (e) { /* 非桌面版或接口不可用，静默忽略 */ }
+    }
+
     applyAnimState();
+    setupDesktopQuit();
     renderEmptyPreview();
     renderStages("");
     setPuppyMood("");

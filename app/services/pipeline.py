@@ -14,6 +14,7 @@ from app.services.media import (
     inject_screenshots,
 )
 from app.services.task_store import TaskStatus, update_status
+from app.services.transcript_ops import auto_correct, to_md_transcript, to_srt
 from app.transcriber.whisper import transcribe
 
 WORK_DIR = Path("work")
@@ -39,6 +40,8 @@ def run_pipeline(
     enable_link: bool = True,
     enable_screenshot: bool = False,
     llm_config: dict | None = None,
+    auto_correct: bool = False,
+    export_srt: bool = True,
 ) -> None:
     temp_video: Path | None = None
     try:
@@ -78,7 +81,10 @@ def run_pipeline(
 
                 update_status(task_id, TaskStatus.TRANSCRIBING, "正在使用 faster-whisper 转写音频...")
                 update_task(task_id, status=TaskStatus.TRANSCRIBING.value)
-                segments = transcribe(audio_path)
+                segments = transcribe(
+                    audio_path,
+                    on_progress=lambda msg: update_status(task_id, TaskStatus.TRANSCRIBING, msg),
+                )
                 transcript_source = "whisper"
                 cache_path.write_text(
                     json.dumps(segments, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -86,6 +92,29 @@ def run_pipeline(
                 transcription_finished.send(
                     "pipeline", task_id=task_id, audio_path=audio_path
                 )
+
+        # TingShuo 风格：生成笔记前先做 LLM 自动纠错（错别字/口误/口头禅）
+        corrected = False
+        if auto_correct and segments:
+            update_status(task_id, TaskStatus.PARSING, "正在校对转录文本...")
+            segments = auto_correct(
+                segments,
+                api_key=llm_config["api_key"] if llm_config else os.getenv("LLM_API_KEY"),
+                base_url=llm_config["base_url"] if llm_config else os.getenv("LLM_BASE_URL"),
+                model=llm_config["model_name"] if llm_config else os.getenv("LLM_MODEL"),
+                on_progress=lambda msg: update_status(task_id, TaskStatus.PARSING, msg),
+            )
+            corrected = True
+            cache_path.write_text(
+                json.dumps(segments, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+
+        subtitle_path = ""
+        if export_srt and segments:
+            subtitle_path = str(WORK_DIR / f"{task_id}.srt")
+            Path(subtitle_path).write_text(to_srt(segments), encoding="utf-8")
+            md_transcript = WORK_DIR / f"{task_id}.transcript.md"
+            md_transcript.write_text(to_md_transcript(segments), encoding="utf-8")
 
         update_task(task_id, status=TaskStatus.SUMMARIZING.value, transcript_source=transcript_source)
         markdown, chunk_count, llm_stats = summarize(
@@ -163,6 +192,8 @@ def run_pipeline(
                 "llm_stats": llm_stats,
                 "markdown": markdown,
                 "markdown_path": str(out_md),
+                "subtitle_path": subtitle_path,
+                "corrected": corrected,
             },
         )
         task_completed.send("pipeline", task_id=task_id, temp_video=temp_video)

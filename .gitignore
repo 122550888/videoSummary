@@ -22,3 +22,8 @@ work/
 .idea/
 Thumbs.db
 .DS_Store
+# PyInstaller 打包产物与灰度发布包
+build/
+dist/
+releases/
+*.zip

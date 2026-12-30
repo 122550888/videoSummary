@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import shutil
@@ -5,6 +6,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
 from app.db.sqlite import (
@@ -27,6 +29,7 @@ from app.downloaders import validate_video_url
 from app.gpt.prompt_builder import list_styles
 from app.services.pipeline import SCREENSHOTS_DIR, WORK_DIR, executor, run_pipeline
 from app.services.task_store import TASKS_DIR, TaskStatus, read_status, update_status
+from app.services.transcript_ops import to_lrc, to_md_transcript, to_srt
 from app.services.vector_store import delete_index
 
 router = APIRouter(prefix="/api", tags=["note"])
@@ -47,6 +50,8 @@ class GenerateNoteRequest(BaseModel):
     enable_link: bool = True
     enable_screenshot: bool = False
     model_id: int | None = None
+    auto_correct: bool = False
+    export_srt: bool = True
 
 
 class RenameTaskRequest(BaseModel):
@@ -93,6 +98,8 @@ def generate_note(req: GenerateNoteRequest):
         req.enable_link,
         req.enable_screenshot,
         llm_config,
+        req.auto_correct,
+        req.export_srt,
     )
     return {"task_id": task_id, "status": TaskStatus.PENDING.value, "model_name": model_name}
 
@@ -109,6 +116,66 @@ def task_status(task_id: str):
 @router.get("/tasks")
 def get_task_history(limit: int = Query(default=50, ge=1, le=200)):
     return {"tasks": list_tasks(limit=limit)}
+
+
+@router.get("/tasks/{task_id}/transcript")
+def get_task_transcript(task_id: str):
+    """TingShuo 风格的转录导出：返回 SRT / LRC / Markdown 逐字稿三种格式。"""
+    _check_task_id(task_id)
+    row = get_task(task_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="task not found")
+
+    video_id = row.get("video_id") or ""
+    cache_path = WORK_DIR / f"{video_id}.transcript.json"
+    if not cache_path.exists():
+        raise HTTPException(status_code=404, detail="该任务没有转录缓存（需先完成转写）")
+
+    try:
+        segments = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=500, detail=f"读取转录缓存失败：{exc}")
+
+    title = row.get("title") or "video"
+    return {
+        "task_id": task_id,
+        "video_id": video_id,
+        "title": title,
+        "segment_count": len(segments),
+        "srt": to_srt(segments),
+        "lrc": to_lrc(segments, title=title),
+        "md": to_md_transcript(segments),
+        "segments": segments,
+    }
+
+
+@router.get("/tasks/{task_id}/transcript/download")
+def download_task_transcript(task_id: str, fmt: str = Query("srt", pattern="^(srt|lrc|md)$")):
+    """直接以附件下载字幕文件。"""
+    _check_task_id(task_id)
+    row = get_task(task_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="task not found")
+
+    cache_path = WORK_DIR / f"{row.get('video_id') or ''}.transcript.json"
+    if not cache_path.exists():
+        raise HTTPException(status_code=404, detail="该任务没有转录缓存（需先完成转写）")
+
+    segments = json.loads(cache_path.read_text(encoding="utf-8"))
+    title = row.get("title") or "video"
+    if fmt == "srt":
+        body, media = to_srt(segments), "application/x-subrip"
+    elif fmt == "lrc":
+        body, media = to_lrc(segments, title=title), "text/plain"
+    else:
+        body, media = to_md_transcript(segments), "text/markdown"
+
+    safe = f"{task_id}.{fmt}"
+    return PlainTextResponse(
+        body,
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{safe}"'},
+    )
 
 
 @router.get("/tasks/{task_id}")
@@ -150,7 +217,12 @@ def remove_task(task_id: str):
     if deleted is None:
         raise HTTPException(status_code=404, detail="task not found")
 
-    for path in (WORK_DIR / f"{task_id}.md", TASKS_DIR / f"{task_id}.status.json"):
+    for path in (
+        WORK_DIR / f"{task_id}.md",
+        WORK_DIR / f"{task_id}.srt",
+        WORK_DIR / f"{task_id}.transcript.md",
+        TASKS_DIR / f"{task_id}.status.json",
+    ):
         try:
             if path.exists():
                 path.unlink()

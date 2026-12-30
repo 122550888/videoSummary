@@ -1,6 +1,7 @@
 import json
 import os
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -56,12 +57,32 @@ def _infer_provider_name(base_url: str) -> str:
     return "Default Provider (env)"
 
 
-@contextmanager
-def get_conn():
+_init_local = threading.local()
+
+
+def _connect():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH, timeout=10.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
+    return conn
+
+
+def _tables_ready(conn) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='video_tasks'"
+    ).fetchone()
+    return row is not None
+
+
+@contextmanager
+def get_conn():
+    conn = _connect()
+    # 自愈：若 work/bili_note.db 被外部删除/替换成了空库，自动重建表结构，避免接口持续 500
+    if not getattr(_init_local, "in_init", False) and not _tables_ready(conn):
+        conn.close()
+        init_db()
+        conn = _connect()
     try:
         yield conn
         conn.commit()
@@ -73,6 +94,14 @@ def get_conn():
 
 
 def init_db() -> None:
+    _init_local.in_init = True
+    try:
+        _init_db_inner()
+    finally:
+        _init_local.in_init = False
+
+
+def _init_db_inner() -> None:
     with get_conn() as conn:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA busy_timeout=5000;")

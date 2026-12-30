@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BiliNote Mini · 运行日志</title>
+  <link rel="icon" href="data:," />
+  <style>
+    :root {
+      --bg: #fcf9f2;
+      --dot: #e6ddd0;
+      --card: #fffdf9;
+      --ink: #2d2926;
+      --muted: #786f66;
+      --line: #e4dace;
+      --accent: #e88d4f;
+      --accent-dark: #d27335;
+      --accent-soft: #fff0e2;
+      --red: #c45750;
+      --red-soft: #fdeceb;
+      --amber: #b7791f;
+      --amber-soft: #fff6e0;
+      --sage: #5c9670;
+      --sage-soft: #e8f5ec;
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 16px 32px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background-color: var(--bg);
+      background-image: radial-gradient(var(--dot) 1.25px, transparent 1.25px);
+      background-size: 20px 20px;
+      color: var(--ink);
+    }
+    .wrap { max-width: 1220px; margin: 0 auto; }
+    .card { background: var(--card); border: 1.5px solid var(--ink); border-radius: var(--radius); box-shadow: 3px 4px 0 rgba(45,41,38,0.12); }
+
+    header.top {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding: 14px 16px; margin-bottom: 14px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand h1 { margin: 0; font-size: 18px; letter-spacing: .2px; }
+    .brand p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+    .nav { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 6px 11px; font-size: 12px; font-weight: 600;
+      border-radius: 999px; background: #fff; border: 1.5px solid var(--ink);
+      color: var(--ink); text-decoration: none; cursor: pointer;
+      box-shadow: 1.5px 2px 0 rgba(45,41,38,0.1); transition: transform .12s, background .15s;
+      font-family: inherit;
+    }
+    .btn:hover { transform: translateY(-1px); background: var(--accent-soft); }
+    .btn.primary { background: var(--accent); color: #fff; text-shadow: 0 1px 0 rgba(45,41,38,0.18); }
+    .btn.primary:hover { background: var(--accent-dark); }
+
+    .toolbar {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      padding: 12px 16px; border-bottom: 1.5px dashed var(--line);
+    }
+    .toolbar label { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+    .toolbar input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; }
+    .toolbar input[type="text"] {
+      flex: 1; min-width: 160px; padding: 7px 10px; font-size: 12.5px;
+      border: 1.5px solid var(--line); border-radius: 10px; outline: none; background: #fff; color: var(--ink);
+    }
+    .toolbar input[type="text"]:focus { border-color: var(--accent); }
+    .meta { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .meta .err-count { color: var(--red); font-weight: 700; }
+
+    .banner {
+      display: none; margin: 10px 16px 0; padding: 9px 12px; border-radius: 10px;
+      font-size: 12.5px; border: 1.5px solid var(--red); background: var(--red-soft); color: var(--red); font-weight: 600;
+    }
+    .banner.show { display: block; }
+
+    #logBox {
+      margin: 0; padding: 12px 16px 16px; max-height: calc(100vh - 250px); min-height: 320px;
+      overflow: auto; font-family: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
+      font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-all;
+      background: #fffdf9; border-radius: 0 0 var(--radius) var(--radius);
+    }
+    .ln { padding: 1px 6px; border-radius: 5px; border-left: 3px solid transparent; }
+    .ln.err { background: var(--red-soft); color: var(--red); border-left-color: var(--red); font-weight: 600; }
+    .ln.warn { background: var(--amber-soft); color: var(--amber); border-left-color: var(--amber); }
+    .ln.dim { color: var(--muted); }
+    .ln mark { background: #ffe08a; color: inherit; border-radius: 3px; padding: 0 2px; }
+    .empty { color: var(--muted); padding: 24px 6px; text-align: center; font-family: inherit; }
+    .hint { padding: 0 16px 12px; font-size: 12px; color: var(--muted); }
+    .hint code { background: #f2ece4; padding: 1px 5px; border-radius: 5px; }
+    @media (max-width: 720px) { .meta { margin-left: 0; width: 100%; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="top card">
+      <div class="brand">
+        <div style="font-size: 26px; line-height: 1;">📜</div>
+        <div>
+          <h1>运行日志</h1>
+          <p>实时查看当前服务输出：任务进度、接口报错、转写/LLM 异常都在这里</p>
+        </div>
+      </div>
+      <div class="nav">
+        <a class="btn" href="/">← 返回笔记台</a>
+        <a class="btn" href="/graph.html">🕸 知识图谱</a>
+        <a class="btn" href="/api/sys_logs/download" title="下载完整日志文件">⬇ 下载日志</a>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="toolbar">
+        <label title="每 2 秒自动拉取最新日志"><input id="autoRefresh" type="checkbox" checked /> 自动刷新</label>
+        <label title="只显示包含 error / exception / traceback / failed / 失败 / 异常 的行"><input id="onlyErr" type="checkbox" /> 只看错误</label>
+        <input id="filterInput" type="text" placeholder="过滤关键字（如 task_id、ERROR、whisper）" />
+        <button id="refreshBtn" class="btn primary" type="button">↻ 立即刷新</button>
+        <span class="meta" id="metaText">加载中…</span>
+      </div>
+      <div class="banner" id="banner"></div>
+      <div id="logBox"><div class="empty">加载日志中…</div></div>
+      <div class="hint" id="hintText"></div>
+    </section>
+  </div>
+
+  <script>
+    const logBox = document.getElementById("logBox");
+    const metaText = document.getElementById("metaText");
+    const banner = document.getElementById("banner");
+    const hintText = document.getElementById("hintText");
+    const autoRefresh = document.getElementById("autoRefresh");
+    const onlyErr = document.getElementById("onlyErr");
+    const filterInput = document.getElementById("filterInput");
+    const refreshBtn = document.getElementById("refreshBtn");
+
+    const ERR_RE = /(\bERROR\b|\bCRITICAL\b|\bFATAL\b|Traceback \(most recent call last\)|Exception\b|Error:|FAILED|失败|异常|crash|0xc0000005|MemoryError)/i;
+    const WARN_RE = /(\bWARNING\b|\bWARN\b|警告|WARN:)/i;
+    const MAX_LINES = 800;
+
+    let lastLines = [];
+    let timer = null;
+    let lastUpdated = "";
+    let logFile = "";
+    let desktop = false;
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+    function highlight(text, needle) {
+      const safe = escapeHtml(text);
+      if (!needle) return safe;
+      const re = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "ig");
+      return safe.replace(re, (m) => `<mark>${m}</mark>`);
+    }
+    function classify(line) {
+      if (ERR_RE.test(line)) return "err";
+      if (WARN_RE.test(line)) return "warn";
+      return "";
+    }
+
+    function render() {
+      const needle = filterInput.value.trim();
+      const errOnly = onlyErr.checked;
+      const nearBottom = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 48;
+
+      let errCount = 0;
+      const rows = [];
+      for (const line of lastLines) {
+        const cls = classify(line);
+        if (cls === "err") errCount++;
+        if (errOnly && cls !== "err") continue;
+        if (needle && line.toLowerCase().indexOf(needle.toLowerCase()) === -1) continue;
+        rows.push(`<div class="ln ${cls}">${highlight(line, needle)}</div>`);
+      }
+
+      if (!rows.length) {
+        logBox.innerHTML = `<div class="empty">${lastLines.length ? "没有匹配当前过滤条件的日志行" : "暂无日志输出"}</div>`;
+      } else {
+        logBox.innerHTML = rows.join("");
+        if (nearBottom) logBox.scrollTop = logBox.scrollHeight;
+      }
+      metaText.innerHTML = `最后更新 ${lastUpdated || "-"} · 显示 ${rows.length} / 缓冲 ${lastLines.length} 行` +
+        (errCount ? ` · <span class="err-count">错误 ${errCount} 行</span>` : "");
+      hintText.innerHTML = logFile
+        ? `日志文件：<code>${escapeHtml(logFile)}</code>（窗口版同时写入该文件，下载可拿到跨多次运行的完整记录）`
+        : (desktop ? `窗口版日志文件：exe 同级目录 <code>work\\server.log</code>` : `当前为源码 / Docker 模式：这里显示进程内缓冲（最近 ${MAX_LINES} 行），完整日志可看终端或 <code>docker compose logs backend</code>`);
+    }
+
+    async function refresh() {
+      try {
+        const res = await fetch(`/api/sys_logs?lines=${MAX_LINES}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        lastLines = data.lines || [];
+        lastUpdated = (data.server_time || "").slice(11) || new Date().toLocaleTimeString("zh-CN", { hour12: false });
+        logFile = data.log_file || "";
+        desktop = !!data.desktop;
+        banner.classList.remove("show");
+        render();
+      } catch (err) {
+        banner.textContent = `无法连接本地服务（${err.message}）。若程序已退出，请重新双击 BiliNoteMini.exe；窗口版完整日志在 exe 同级 work\\server.log。`;
+        banner.classList.add("show");
+      }
+    }
+
+    function setAuto(on) {
+      if (timer) { clearInterval(timer); timer = null; }
+      if (on) timer = setInterval(refresh, 2000);
+    }
+
+    autoRefresh.addEventListener("change", () => setAuto(autoRefresh.checked));
+    onlyErr.addEventListener("change", render);
+    filterInput.addEventListener("input", render);
+    refreshBtn.addEventListener("click", refresh);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) { if (timer) { clearInterval(timer); timer = null; } }
+      else if (autoRefresh.checked) { refresh(); setAuto(true); }
+    });
+
+    refresh();
+    setAuto(true);
+  </script>
+</body>
+</html>

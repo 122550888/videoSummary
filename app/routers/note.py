@@ -7,11 +7,27 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
-from app.db.sqlite import create_task, delete_task, get_task, list_tasks, resolve_model_config
+from app.db.sqlite import (
+    create_annotation,
+    create_note_link,
+    create_task,
+    delete_annotation,
+    delete_note_link,
+    delete_task,
+    get_task,
+    list_annotations,
+    list_note_links,
+    list_tasks,
+    rename_task,
+    resolve_model_config,
+    get_graph_data,
+    update_task_position,
+)
 from app.downloaders import validate_video_url
 from app.gpt.prompt_builder import list_styles
 from app.services.pipeline import SCREENSHOTS_DIR, WORK_DIR, executor, run_pipeline
 from app.services.task_store import TASKS_DIR, TaskStatus, read_status, update_status
+from app.services.vector_store import delete_index
 
 router = APIRouter(prefix="/api", tags=["note"])
 
@@ -31,6 +47,21 @@ class GenerateNoteRequest(BaseModel):
     enable_link: bool = True
     enable_screenshot: bool = False
     model_id: int | None = None
+
+
+class RenameTaskRequest(BaseModel):
+    title: str
+
+
+class CreateLinkRequest(BaseModel):
+    target_task_id: str
+    relation_label: str = ""
+
+
+class CreateAnnotationRequest(BaseModel):
+    anchor_text: str
+    note_text: str = ""
+    color: str = "amber"
 
 
 @router.get("/styles")
@@ -92,7 +123,24 @@ def get_task_detail(task_id: str):
     if md_path and md_path.exists():
         markdown = md_path.read_text(encoding="utf-8", errors="ignore")
     row["markdown"] = markdown
+    row["links"] = list_note_links(task_id)
+    row["annotations"] = list_annotations(task_id)
     return row
+
+
+@router.patch("/tasks/{task_id}")
+def api_rename_task(task_id: str, req: RenameTaskRequest):
+    _check_task_id(task_id)
+    new_title = req.title.strip()
+    if not new_title:
+        raise HTTPException(status_code=400, detail="标题不能为空")
+    if len(new_title) > 200:
+        raise HTTPException(status_code=400, detail="标题长度不能超过 200 字")
+
+    updated = rename_task(task_id, new_title)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="task not found")
+    return updated
 
 
 @router.delete("/tasks/{task_id}")
@@ -111,5 +159,77 @@ def remove_task(task_id: str):
     shot_dir = SCREENSHOTS_DIR / task_id
     if shot_dir.exists():
         shutil.rmtree(shot_dir, ignore_errors=True)
+    delete_index(task_id)
 
     return {"deleted": True, "task_id": task_id}
+
+
+@router.get("/tasks/{task_id}/links")
+def api_list_links(task_id: str):
+    _check_task_id(task_id)
+    return {"links": list_note_links(task_id)}
+
+
+@router.post("/tasks/{task_id}/links")
+def api_create_link(task_id: str, req: CreateLinkRequest):
+    _check_task_id(task_id)
+    _check_task_id(req.target_task_id)
+    try:
+        return create_note_link(task_id, req.target_task_id, req.relation_label)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.delete("/links/{link_id}")
+def api_delete_link(link_id: int):
+    if not delete_note_link(link_id):
+        raise HTTPException(status_code=404, detail="link not found")
+    return {"deleted": True, "id": link_id}
+
+
+@router.get("/tasks/{task_id}/annotations")
+def api_list_annotations(task_id: str):
+    _check_task_id(task_id)
+    return {"annotations": list_annotations(task_id)}
+
+
+@router.post("/tasks/{task_id}/annotations")
+def api_create_annotation(task_id: str, req: CreateAnnotationRequest):
+    _check_task_id(task_id)
+    try:
+        return create_annotation(
+            task_id=task_id,
+            anchor_text=req.anchor_text,
+            note_text=req.note_text,
+            color=req.color,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.delete("/annotations/{annotation_id}")
+def api_delete_annotation(annotation_id: int):
+    if not delete_annotation(annotation_id):
+        raise HTTPException(status_code=404, detail="annotation not found")
+    return {"deleted": True, "id": annotation_id}
+
+class PositionRequest(BaseModel):
+    x: float
+    y: float
+
+
+@router.get("/graph")
+def api_get_graph():
+    return get_graph_data()
+
+
+@router.put("/tasks/{task_id}/position")
+def api_update_task_position(task_id: str, req: PositionRequest):
+    _check_task_id(task_id)
+    if not update_task_position(task_id, req.x, req.y):
+        raise HTTPException(status_code=404, detail="task not found")
+    return {"ok": True, "task_id": task_id, "x": req.x, "y": req.y}

@@ -1,8 +1,8 @@
 # BiliNote Mini
 
-受 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote) 启发的学习复现项目，以渐进式方式从零手写拆解 AI 视频笔记工具的全栈架构（核心管道 → 异步状态机 → 可插拔下载器 → 字幕优先降级 → 富媒体后处理 → 流式进度与工程健壮性 → SQLite 持久化与多模型管理 → 分层架构重构 → 单视频/跨视频 RAG 知识库与离线脑图 → Docker + Nginx 容器化部署 → 奶油手账风 UI 与小狗动画）。
+受 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote) 启发的学习复现项目，以渐进式方式从零手写拆解 AI 视频笔记工具的全栈架构（核心管道 → 异步状态机 → 可插拔下载器 → 字幕优先降级 → 富媒体后处理 → 流式进度与工程健壮性 → SQLite 持久化与多模型管理 → 分层架构重构 → 单视频/跨视频 RAG 知识库与离线脑图 → Docker + Nginx 容器化部署 → 奶油手账风 UI 与线条小狗动画 → 知识图谱画布、书签标注与笔记互链）。
 
-## 核心功能总览（v0.8）
+## 核心功能总览（v0.9）
 
 - **分层包结构（对齐原版 `BiliNote/backend/app/`）**：`main.py` 薄入口 + `routers` / `services` / `downloaders` / `transcriber` / `gpt` / `db` 六层清晰解耦
 - **可插拔下载层**：`BaseDownloader` 抽象基类 + `BilibiliDownloader` / `YouTubeDownloader` 工厂分发，防 SSRF 域名白名单校验，按需下载 `<=480p` 低清视频流
@@ -18,7 +18,7 @@
   - **时间戳跳转链接**：正则将 `[MM:SS]` 替换为 B 站 `?t=` / YouTube `&t=s` 可点击链接
   - **FFmpeg 关键帧自动截图**：仅在开启截图且 LLM 输出 `*[Screenshot:MM:SS]` 时按需拉流、`-ss` 快进截帧（单任务上限 8 张），挂载 `/static/screenshots` 对外访问
 - **SQLite 持久化与动态多模型管理（`work/bili_note.db`，WAL 模式）**：
-  - **职责分层**：高频流式进度写 `.status.json`，低频结构化数据（`video_tasks`、`providers`、`models`）存 SQLite
+  - **职责分层**：高频流式进度写 `.status.json`，低频结构化数据（`video_tasks`、`providers`、`models`、`note_links`、`note_annotations`）存 SQLite
   - **历史任务管理**：支持 **`＋ 新建`** 一键清空表单开始新任务（不影响后台运行中的旧任务）、刷新不丢失、点击秒开历史笔记、一键删除并同步清理 `.md` / `.status.json` / 截图目录 / 问答索引
   - **多供应商/模型热切换**：首次启动自动从 `.env` 种子化默认供应商与模型；网页在线增删与切换默认模型，API Key 统一脱敏返回（如 `sk-****abcd`）并前置校验纯 ASCII
 - **单视频 RAG 问答 + 跨视频全局知识库（零重型向量库依赖）**：
@@ -26,8 +26,18 @@
   - **单视频模式**：`lookup_transcript` / `get_video_info` / `get_note_content` 三工具（最多 3 轮），不支持 `tools` 的模型自动降级为纯 RAG
   - **跨视频知识库模式**：全局重算 `df`/`avgdl` + `video_id` 去重 + 单视频上限 `max_per_video=2`；`list_videos` / `search_all_videos` / `get_video_note` 三工具 + 零 LLM 成本纯检索接口 `/api/chat/search_all`；来源引用徽章可点击跳回对应历史笔记
 - **奶油手账风零依赖 Web 工作台（v0.8）**：
-  - **100% 离线原创内联 SVG 线条小狗动画**：顶栏可点击伴读小狗（冒爱心）、随 8 阶段状态自动切换动作/道具的联动小狗、进度条领跑小狗、空状态瞌睡小狗，支持 **`动效：开/关`** 切换与系统 `prefers-reduced-motion`
+  - **100% 离线内联 SVG 线条小狗动画**：参考「线条小狗」IP 的马尔济斯 + 小金毛形象重绘（白色蓬松波浪轮廓、米色毛发、粉色项圈、豆豆眼、ω 嘴、腮红），顶栏可点击马尔济斯头像（冒爱心）、随 8 阶段状态切换动作/道具的双狗「贴贴」组合、进度条领跑小金毛、空状态打盹马尔济斯、图谱角落坐姿马尔济斯，支持 **`动效：开/关`** 切换与系统 `prefers-reduced-motion`
   - 双栏布局，支持 **4 视图切换：`预览` | `源码` | `脑图`（100% 离线可折叠树形导图）| `AI 问答`（支持「当前视频 / 全部视频」切换）**
+- **知识图谱画布（v0.9，`frontend/graph.html`）**：
+  - **Dify 风格节点画布**：笔记卡片节点 + 贝塞尔曲线连线，支持拖拽卡片并持久化坐标（`graph_x` / `graph_y`）、空白处平移与滚轮缩放、BFS 分层自动排版、从端口圆点拖拽拉线、点击连线标签修改或断开关联
+  - **箭头沿曲线切线绘制**：按曲线末端一小段实时计算切线方向生成箭头，方向与线条严格平行；连线两端避开端口圆点，关系标签浮于线上方不遮挡
+  - **选中高亮关联网络**：选中节点时高亮其邻居与连线，其余元素淡出；右侧抽屉可查看书签与关联、跳转到关联节点
+  - **背景字符画水印**：由马尔济斯 + 小金毛参考图二值化生成的盲文字符画（114 列 × 32 行），低透明度倾斜铺在画布中央，不拦截鼠标事件
+  - **图谱内笔记弹窗**：点卡片「📖 打开」或双击卡片即可预览（书签高亮）、查看源码、生成脑图，并直接重命名、增删关联笔记、贴/删书签、选中文字标注、复制 Markdown，操作后弹窗与画布实时同步
+- **书签标注与笔记互链（v0.9）**：
+  - **书签标注（`note_annotations`）**：在预览中选中文字或手动填写锚点即可贴书签，支持 4 种颜色；预览中锚点高亮、脑图节点自动匹配并显示批注卡片、图谱节点显示彩带与书签预览
+  - **笔记互链（`note_links`）**：任意两篇笔记可建立带关系标签的有向关联，形成知识网络；主界面「关联笔记」面板与图谱连线双向同步，脑图可生成「合集导图（含关联）」
+  - **图谱数据接口**：`GET /api/graph` 一次性返回节点、坐标、书签与关联；主界面顶栏提供「🕸 知识图谱」入口按钮
 - **Docker + Nginx 容器编排（v0.7）**：`python:3.11-slim` + `uv` 分层构建、Nginx 直出前端与截图并反代 `/api/`、`depends_on: condition: service_healthy` 健康检查门控、挂载 `./work` 与 Whisper 模型缓存卷 `hf_cache`
 
 ## 快速启动
@@ -50,6 +60,7 @@ uv run uvicorn main:app --reload --port 8483
 
 访问：
 - Web 工作台：`http://127.0.0.1:8483/`
+- 知识图谱：`http://127.0.0.1:8483/graph.html`（或从工作台顶栏「🕸 知识图谱」进入）
 - 接口文档：`http://127.0.0.1:8483/docs`
 
 ### 方式二：Docker Compose + Nginx 反代模式
@@ -70,11 +81,12 @@ docker compose logs -f backend | Select-String -NotMatch "/api/task_status"
 
 访问：
 - Web 工作台：`http://localhost/`
+- 知识图谱：`http://localhost/graph.html`（或从工作台顶栏「🕸 知识图谱」进入）
 - 接口文档：`http://localhost/docs`
 - 健康检查：`http://localhost/api/sys_health`
 
 > **热更新与排障小提示**：
-> - 修改 `frontend/index.html`：因已挂载到 Nginx，保存后浏览器 **`Ctrl + F5`** 立即生效，无需重建镜像。
+> - 修改 `frontend/index.html` 或 `frontend/graph.html`：因 `./frontend` 已挂载到 Nginx，保存后浏览器 **`Ctrl + F5`** 立即生效，无需重建镜像。
 > - 修改 `app/` 下 Python 代码：执行 `docker compose up -d --build backend` 快速重建（依赖层命中缓存）。
 > - 前端按钮失灵时优先按 **`F12` → `Console`** 查看 JS 报错；接口异常查看 `docker compose logs --tail=80 backend` 与 `nginx`。
 > - 若本机 `80` 端口被占用，将 `docker-compose.yml` 中的 `"80:80"` 改为 `"8080:80"` 并同步更新 `PUBLIC_BASE_URL`。
@@ -111,7 +123,11 @@ docker compose logs -f backend | Select-String -NotMatch "/api/task_status"
   - `GET /api/models`、`POST /api/models`、`PUT /api/models/{model_id}/default`、`DELETE /api/models/{model_id}`
 - **笔记生成与历史（`app/routers/note.py`）**：
   - `POST /api/generate_note`、`GET /api/task_status/{task_id}`
-  - `GET /api/tasks`、`GET /api/tasks/{task_id}`、`DELETE /api/tasks/{task_id}`
+  - `GET /api/tasks`、`GET /api/tasks/{task_id}`、`PATCH /api/tasks/{task_id}`（重命名）、`DELETE /api/tasks/{task_id}`
+- **书签、关联与知识图谱（`app/routers/note.py`）**：
+  - 书签：`GET /api/tasks/{task_id}/annotations`、`POST /api/tasks/{task_id}/annotations`、`DELETE /api/annotations/{annotation_id}`
+  - 关联：`GET /api/tasks/{task_id}/links`、`POST /api/tasks/{task_id}/links`、`DELETE /api/links/{link_id}`
+  - 图谱：`GET /api/graph`（节点 + 坐标 + 书签 + 关联）、`PUT /api/tasks/{task_id}/position`（保存画布坐标 `{x, y}`）
 - **RAG 问答与知识库（`app/routers/chat.py`）**：
   - 单视频：`POST /api/chat/index/{task_id}?force=false`、`GET /api/chat/status/{task_id}`、`POST /api/chat/ask`
   - 跨视频：`POST /api/chat/index_all?force=false`、`GET /api/chat/kb_status`、`POST /api/chat/search_all`、`POST /api/chat/ask_all`
@@ -126,7 +142,8 @@ docker compose logs -f backend | Select-String -NotMatch "/api/task_status"
 ├── nginx/
 │   └── default.conf             # 静态托管前端与截图、反向代理 /api/ 与 /docs
 ├── frontend/
-│   └── index.html               # 奶油手账风工作台（线条小狗动效、新建/历史、4 视图与双模式问答）
+│   ├── index.html               # 奶油手账风工作台（线条小狗动效、新建/历史、4 视图与双模式问答）
+│   └── graph.html               # 知识图谱画布（节点拖拽/连线/分层排版、笔记弹窗、书签与关联管理）
 └── app/
     ├── routers/                 # 接口层
     │   ├── note.py              # 笔记生成、风格、状态查询与历史 CRUD
@@ -151,7 +168,7 @@ docker compose logs -f backend | Select-String -NotMatch "/api/task_status"
     │   ├── chunker.py           # 按段落边界切分的长文本分块器
     │   └── summarizer.py        # 心跳线程、思考 Token 追踪、流式 Map-Reduce 与退避重试
     └── db/                      # 数据持久层
-        └── sqlite.py            # SQLite 引擎（WAL/外键）、三表 DAO、Key 脱敏与种子化
+        └── sqlite.py            # SQLite 引擎（WAL/外键）、五表 DAO（任务/供应商/模型/关联/书签）、图谱坐标、Key 脱敏与种子化
 ```
 
 > **安全提示**：`.env`、`*cookies*.txt` 与 `work/`（含 `bili_note.db` 数据库、字幕缓存、截图、BM25 索引和笔记产物）均已在 `.gitignore` 与 `.dockerignore` 中忽略，请勿手动强制提交。
@@ -169,6 +186,7 @@ flowchart LR
     V6 --> V6B["v0.6b 跨视频知识库"]
     V6B --> V7["v0.7 Docker + Nginx"]
     V7 --> V8["v0.8 手账UI + 小狗动效"]
+    V8 --> V9["v0.9 知识图谱 + 书签互链 + 线条小狗重绘"]
 ```
 
 - [x] **v0.1 CLI 最小闭环**（下载 → Whisper → LLM）
@@ -181,6 +199,7 @@ flowchart LR
 - [x] **v0.6b 跨视频全局知识库检索**（全局 IDF/avgdl BM25 + `video_id` 去重 + 跨视频 3 工具 + 可点击溯源引用）
 - [x] **v0.7 容器化部署**（`Dockerfile` + `docker-compose.yml` + Nginx 反向代理与健康检查门控）
 - [x] **v0.8 界面美化与进度体验升级**（奶油手账风 + 线条小狗联动动画 + `＋ 新建` 任务 + 思考/流式 4 步微进度条 + 心跳与超时保护）
+- [x] **v0.9 知识图谱、书签标注与线条小狗 IP 风格重绘**（`graph.html` 节点画布 + 拖拽坐标持久化 + 分层排版 + 曲线切线箭头 + 图谱内笔记弹窗 + 书签/关联管理 + 马尔济斯与小金毛双狗动画）
 
 <details>
 <summary>点击展开各阶段详细验收清单</summary>
@@ -195,5 +214,6 @@ flowchart LR
 - [x] **v0.6b**：`search_all()` 全局重算 `df`/`avgdl` + `video_id` 去重 + 单视频上限 `max_per_video=2`、`list_videos` / `search_all_videos` / `get_video_note` 三工具、`POST /api/chat/search_all` 纯检索接口、可点击跳回原笔记的溯源标签
 - [x] **v0.7**：`.dockerignore`、`Dockerfile`（`uv` 分层缓存）、`nginx/default.conf`（直出静态前端与截图 + 反代 API/文档）、`docker-compose.yml`（健康检查门控 + `./work` 与 `hf_cache` 持久卷）
 - [x] **v0.8**：奶油手账点阵风、原创内联 SVG 线条小狗（顶栏/8 阶段联动/进度条领跑/空状态瞌睡/动效开关）、左侧 `＋ 新建` 按钮、1s 心跳线程、思考 Token 独立统计、`LLM_READ_TIMEOUT_SEC` 超时保护与 4 步微进度条
+- [x] **v0.9**：`frontend/graph.html` 知识图谱画布（Dify 风格节点卡片、贝塞尔连线、拖拽保存 `graph_x`/`graph_y`、BFS 分层排版、端口拉线、连线标签编辑、选中高亮关联网络）；箭头按曲线末端切线绘制并与线平行；背景盲文字符画马尔济斯+金毛水印；图谱内笔记弹窗（预览/源码/脑图 + 重命名/关联/书签/选中文字标注）；SQLite 新增 `note_links`、`note_annotations` 两表与 `graph_x`/`graph_y` 迁移；前端小狗全部重绘为「线条小狗」马尔济斯 + 小金毛风格（歪头、耳朵扑扇、摇尾、爱心、汗滴、zzz 等动效）；修复 `init_db()` 建表语法错误导致的 502
 
 </details>

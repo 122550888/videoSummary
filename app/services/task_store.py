@@ -8,6 +8,7 @@ from pathlib import Path
 TASKS_DIR = Path("work/tasks")
 TASKS_DIR.mkdir(parents=True, exist_ok=True)
 
+_last_logged_status: dict[str, str] = {}
 
 class TaskStatus(str, Enum):
     PENDING = "PENDING"
@@ -58,6 +59,15 @@ def update_status(
     target = _status_path(task_id)
     tmp = TASKS_DIR / f"{task_id}.status.tmp"
     _atomic_write(tmp, target, json.dumps(payload, ensure_ascii=False, indent=2))
+    
+    prev = _last_logged_status.get(task_id)
+    if prev != status.value or status in (TaskStatus.SUCCESS, TaskStatus.FAILED):
+        _last_logged_status[task_id] = status.value
+        extra = f" | error={error}" if error else ""
+        print(f"[task:{task_id}] {status.value} | {message}{extra}", flush=True)
+        if status in (TaskStatus.SUCCESS, TaskStatus.FAILED):
+            _last_logged_status.pop(task_id, None)
+    
     return payload
 
 

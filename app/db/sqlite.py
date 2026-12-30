@@ -24,6 +24,8 @@ _ALLOWED_UPDATE_FIELDS = frozenset(
     }
 )
 
+_ALLOWED_COLORS = frozenset({"amber", "rose", "sage", "blue"})
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -71,7 +73,6 @@ def get_conn():
 
 
 def init_db() -> None:
-    """初始化 SQLite（WAL 模式 + 外键级联）并创建三张核心表。"""
     with get_conn() as conn:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA busy_timeout=5000;")
@@ -93,7 +94,9 @@ def init_db() -> None:
                 elapsed_sec       REAL DEFAULT 0.0,
                 error             TEXT DEFAULT '',
                 created_at        TEXT NOT NULL,
-                updated_at        TEXT NOT NULL
+                updated_at        TEXT NOT NULL,
+                graph_x           REAL,
+                graph_y           REAL
             )
             """
         )
@@ -125,10 +128,46 @@ def init_db() -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS note_links (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_task_id TEXT NOT NULL,
+                target_task_id TEXT NOT NULL,
+                relation_label TEXT DEFAULT '',
+                created_at     TEXT NOT NULL,
+                CHECK (source_task_id != target_task_id),
+                UNIQUE (source_task_id, target_task_id),
+                FOREIGN KEY (source_task_id) REFERENCES video_tasks(task_id) ON DELETE CASCADE,
+                FOREIGN KEY (target_task_id) REFERENCES video_tasks(task_id) ON DELETE CASCADE
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS note_annotations (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id     TEXT NOT NULL,
+                anchor_text TEXT NOT NULL,
+                note_text   TEXT DEFAULT '',
+                color       TEXT DEFAULT 'amber',
+                created_at  TEXT NOT NULL,
+                FOREIGN KEY (task_id) REFERENCES video_tasks(task_id) ON DELETE CASCADE
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_annotations_task_id ON note_annotations(task_id)"
+        )
+
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(video_tasks)").fetchall()}
+        if "graph_x" not in cols:
+            conn.execute("ALTER TABLE video_tasks ADD COLUMN graph_x REAL")
+        if "graph_y" not in cols:
+            conn.execute("ALTER TABLE video_tasks ADD COLUMN graph_y REAL")
 
 
 def seed_default_from_env() -> bool:
-    """若 providers 表为空且 .env 中存在 LLM_* 配置，自动种子化一条默认供应商与模型。"""
     api_key = os.getenv("LLM_API_KEY", "").strip()
     base_url = os.getenv("LLM_BASE_URL", "").strip()
     model_name = os.getenv("LLM_MODEL", "").strip()
@@ -153,8 +192,6 @@ def seed_default_from_env() -> bool:
         )
         return True
 
-
-# ==================== video_tasks DAO ====================
 
 def _row_to_task(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
@@ -201,11 +238,26 @@ def update_task(task_id: str, **fields: Any) -> None:
         conn.execute(f"UPDATE video_tasks SET {assignments} WHERE task_id = ?", values)
 
 
+def rename_task(task_id: str, title: str) -> dict[str, Any] | None:
+    existing = get_task(task_id)
+    if not existing:
+        return None
+    update_task(task_id, title=title)
+    return get_task(task_id)
+
+
 def list_tasks(limit: int = 50) -> list[dict[str, Any]]:
     safe_limit = max(1, min(200, int(limit)))
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT * FROM video_tasks ORDER BY created_at DESC LIMIT ?",
+            """
+            SELECT t.*,
+              (SELECT COUNT(*) FROM note_annotations a WHERE a.task_id = t.task_id) AS annotation_count,
+              (SELECT COUNT(*) FROM note_links l WHERE l.source_task_id = t.task_id OR l.target_task_id = t.task_id) AS link_count
+            FROM video_tasks t
+            ORDER BY t.created_at DESC
+            LIMIT ?
+            """,
             (safe_limit,),
         ).fetchall()
     return [_row_to_task(r) for r in rows]
@@ -229,7 +281,180 @@ def delete_task(task_id: str) -> dict[str, Any] | None:
     return existing
 
 
-# ==================== providers DAO ====================
+def list_note_links(task_id: str) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                l.id, l.source_task_id, l.target_task_id, l.relation_label, l.created_at,
+                CASE WHEN l.source_task_id = ? THEN l.target_task_id ELSE l.source_task_id END AS peer_task_id,
+                CASE WHEN l.source_task_id = ? THEN 'out' ELSE 'in' END AS direction,
+                t.title AS peer_title,
+                t.video_url AS peer_video_url,
+                t.platform AS peer_platform,
+                t.status AS peer_status
+            FROM note_links l
+            JOIN video_tasks t
+              ON t.task_id = CASE WHEN l.source_task_id = ? THEN l.target_task_id ELSE l.source_task_id END
+            WHERE l.source_task_id = ? OR l.target_task_id = ?
+            ORDER BY l.created_at DESC
+            """,
+            (task_id, task_id, task_id, task_id, task_id),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def create_note_link(
+    source_task_id: str,
+    target_task_id: str,
+    relation_label: str = "",
+) -> dict[str, Any]:
+    if source_task_id == target_task_id:
+        raise ValueError("不能将笔记关联到它自己")
+
+    with get_conn() as conn:
+        src = conn.execute("SELECT task_id FROM video_tasks WHERE task_id = ?", (source_task_id,)).fetchone()
+        dst = conn.execute("SELECT task_id FROM video_tasks WHERE task_id = ?", (target_task_id,)).fetchone()
+        if not src or not dst:
+            raise LookupError("源笔记或目标笔记不存在")
+
+        dup = conn.execute(
+            """
+            SELECT id FROM note_links
+            WHERE (source_task_id = ? AND target_task_id = ?)
+               OR (source_task_id = ? AND target_task_id = ?)
+            """,
+            (source_task_id, target_task_id, target_task_id, source_task_id),
+        ).fetchone()
+        if dup:
+            raise ValueError("这两份笔记已经建立过关联了")
+
+        now = _now_iso()
+        cur = conn.execute(
+            """
+            INSERT INTO note_links (source_task_id, target_task_id, relation_label, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (source_task_id, target_task_id, relation_label.strip()[:40], now),
+        )
+        link_id = cur.lastrowid
+
+    links = list_note_links(source_task_id)
+    for item in links:
+        if item["id"] == link_id:
+            return item
+    return {"id": link_id, "source_task_id": source_task_id, "target_task_id": target_task_id}
+
+
+def delete_note_link(link_id: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM note_links WHERE id = ?", (link_id,))
+        return cur.rowcount > 0
+
+def update_task_position(task_id: str, x: float, y: float) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE video_tasks SET graph_x = ?, graph_y = ?, updated_at = ? WHERE task_id = ?",
+            (round(float(x), 1), round(float(y), 1), _now_iso(), task_id),
+        )
+        return cur.rowcount > 0
+
+
+def get_graph_data() -> dict[str, Any]:
+    with get_conn() as conn:
+        task_rows = conn.execute(
+            """
+            SELECT task_id, title, video_url, platform, style, model_name,
+                   graph_x, graph_y, created_at
+            FROM video_tasks
+            WHERE status = 'SUCCESS'
+            ORDER BY created_at ASC
+            """
+        ).fetchall()
+
+        ann_rows = conn.execute(
+            """
+            SELECT id, task_id, anchor_text, note_text, color, created_at
+            FROM note_annotations
+            ORDER BY id ASC
+            """
+        ).fetchall()
+
+        link_rows = conn.execute(
+            """
+            SELECT l.id, l.source_task_id, l.target_task_id, l.relation_label, l.created_at
+            FROM note_links l
+            JOIN video_tasks s ON s.task_id = l.source_task_id AND s.status = 'SUCCESS'
+            JOIN video_tasks t ON t.task_id = l.target_task_id AND t.status = 'SUCCESS'
+            ORDER BY l.id ASC
+            """
+        ).fetchall()
+
+    anns_by_task: dict[str, list[dict[str, Any]]] = {}
+    for a in ann_rows:
+        ad = dict(a)
+        anns_by_task.setdefault(ad["task_id"], []).append(ad)
+
+    nodes = []
+    for r in task_rows:
+        d = dict(r)
+        d["annotations"] = anns_by_task.get(d["task_id"], [])
+        nodes.append(d)
+
+    edges = [dict(l) for l in link_rows]
+    return {"nodes": nodes, "edges": edges}
+
+
+def list_annotations(task_id: str) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, task_id, anchor_text, note_text, color, created_at
+            FROM note_annotations
+            WHERE task_id = ?
+            ORDER BY id ASC
+            """,
+            (task_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def create_annotation(
+    task_id: str,
+    anchor_text: str,
+    note_text: str = "",
+    color: str = "amber",
+) -> dict[str, Any]:
+    anchor = anchor_text.strip()[:200]
+    if not anchor:
+        raise ValueError("标注锚点文本不能为空")
+    safe_color = color if color in _ALLOWED_COLORS else "amber"
+
+    with get_conn() as conn:
+        exists = conn.execute("SELECT task_id FROM video_tasks WHERE task_id = ?", (task_id,)).fetchone()
+        if not exists:
+            raise LookupError("任务不存在")
+
+        now = _now_iso()
+        cur = conn.execute(
+            """
+            INSERT INTO note_annotations (task_id, anchor_text, note_text, color, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (task_id, anchor, note_text.strip()[:500], safe_color, now),
+        )
+        row = conn.execute(
+            "SELECT id, task_id, anchor_text, note_text, color, created_at FROM note_annotations WHERE id = ?",
+            (cur.lastrowid,),
+        ).fetchone()
+    return dict(row)
+
+
+def delete_annotation(annotation_id: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM note_annotations WHERE id = ?", (annotation_id,))
+        return cur.rowcount > 0
+
 
 def _row_to_provider(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
@@ -259,7 +484,6 @@ def delete_provider(provider_id: int) -> bool:
     with get_conn() as conn:
         cur = conn.execute("DELETE FROM providers WHERE id = ?", (provider_id,))
         deleted = cur.rowcount > 0
-        # 若删掉了含默认模型的供应商，自动把剩余第一个模型提升为默认
         if deleted:
             has_default = conn.execute("SELECT 1 FROM models WHERE is_default = 1 LIMIT 1").fetchone()
             if not has_default:
@@ -268,8 +492,6 @@ def delete_provider(provider_id: int) -> bool:
                     conn.execute("UPDATE models SET is_default = 1 WHERE id = ?", (first["id"],))
         return deleted
 
-
-# ==================== models DAO ====================
 
 def list_models() -> list[dict[str, Any]]:
     with get_conn() as conn:
@@ -354,7 +576,6 @@ def delete_model(model_id: int) -> bool:
 
 
 def resolve_model_config(model_id: int | None = None) -> dict[str, Any] | None:
-    """仅限后端内部调用：解析真实 api_key / base_url / model_name，切勿直接返回给前端。"""
     with get_conn() as conn:
         if model_id is not None:
             row = conn.execute(
@@ -380,3 +601,7 @@ def resolve_model_config(model_id: int | None = None) -> dict[str, Any] | None:
                 """
             ).fetchone()
     return dict(row) if row else None
+    
+    
+
+ 

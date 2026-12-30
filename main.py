@@ -12,7 +12,7 @@ from app.db.sqlite import init_db, seed_default_from_env
 from app.routers import llm_config, note
 from app.services.events import register_event_handlers
 from app.services.pipeline import SCREENSHOTS_DIR, WORK_DIR, executor
-
+from app.routers import chat, llm_config, note
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -61,7 +61,7 @@ app.mount("/static/screenshots", StaticFiles(directory=SCREENSHOTS_DIR), name="s
 # 注册业务路由（以后 v0.6 的 RAG 问答只需再加一行 app.include_router(chat.router)）
 app.include_router(note.router)
 app.include_router(llm_config.router)
-
+app.include_router(chat.router)
 
 @app.get("/", include_in_schema=False)
 def home():

@@ -6,7 +6,7 @@
 #   .\build_exe.ps1 -SkipExtras     # 不附带 ffmpeg / deno，体积更小
 #   .\build_exe.ps1 -Zip            # 打包后额外压成 zip，便于分发
 #
-# 产物：dist\BiliNoteMini\BiliNoteMini.exe
+# 产物：..\BiliNoteMini\BiliNoteMini.exe（与 source\ 并列的免安装运行版）
 
 param(
     [switch]$SkipExtras,
@@ -34,8 +34,9 @@ if ($LASTEXITCODE -ne 0) {
     Write-Host "[1/4] PyInstaller 已就绪" -ForegroundColor Cyan
 }
 
-# 2. 打包到暂存目录，再只覆盖程序文件（绝不触碰 dist\BiliNoteMini 下的 work\ 与 .env）
-$DistDir = Join-Path $Root "dist\BiliNoteMini"
+# 2. 打包到暂存目录，再只覆盖程序文件（绝不触碰 ..\BiliNoteMini 下的 work\ 与 .env）
+$ParentDir = Split-Path $Root -Parent
+$DistDir = Join-Path $ParentDir "BiliNoteMini"
 $StagingDir = Join-Path $Root "build\dist_staging"
 $Staged = Join-Path $StagingDir "BiliNoteMini"
 
@@ -43,7 +44,7 @@ $Staged = Join-Path $StagingDir "BiliNoteMini"
 $Running = @(Get-CimInstance Win32_Process -Filter "Name = 'BiliNoteMini.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.ExecutablePath -and ($_.ExecutablePath -ieq (Join-Path $DistDir "BiliNoteMini.exe")) })
 if ($Running.Count -gt 0) {
-    throw "dist\BiliNoteMini\BiliNoteMini.exe 正在运行（PID: $($Running.ProcessId -join ', ')），请先在网页右上角点「退出」停止它，再重新打包。"
+    throw "..\BiliNoteMini\BiliNoteMini.exe 正在运行（PID: $($Running.ProcessId -join ', ')），请先在网页右上角点「退出」停止它，再重新打包。"
 }
 
 if (Test-Path $StagingDir) {
@@ -65,7 +66,7 @@ if (-not (Test-Path $Staged)) {
 }
 
 # 只镜像 _internal 并替换 BiliNoteMini.exe：work\（数据库/音频/截图）、.env、tasks 全部原样保留
-Write-Host "    写入 dist\BiliNoteMini（保留 work\ 与 .env）..." -ForegroundColor Yellow
+Write-Host "    写入 ..\BiliNoteMini（保留 work\ 与 .env）..." -ForegroundColor Yellow
 robocopy (Join-Path $Staged "_internal") (Join-Path $DistDir "_internal") /MIR /NFL /NDL /NJH /NJS /NP /R:2 /W:1 | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "写入 _internal 失败（robocopy exit=$LASTEXITCODE）" }
 $global:LASTEXITCODE = 0
@@ -109,7 +110,7 @@ if (-not $SkipExtras) {
 # 4. 可选压缩
 if ($Zip) {
     Write-Host "[4/4] 压缩为 zip ..." -ForegroundColor Cyan
-    $ZipPath = Join-Path $Root "dist\BiliNoteMini-win64.zip"
+    $ZipPath = Join-Path $ParentDir "BiliNoteMini-win64.zip"
     if (Test-Path $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force }
     Compress-Archive -Path $DistDir -DestinationPath $ZipPath
     Write-Host "    -> $ZipPath"

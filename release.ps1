@@ -28,7 +28,7 @@ Set-Location $Root
 
 $VerFile   = Join-Path $Root "app\version.py"
 $PyProject = Join-Path $Root "pyproject.toml"
-$DistDir   = Join-Path $Root "dist\BiliNoteMini"
+$DistDir   = Join-Path (Split-Path $Root -Parent) "BiliNoteMini"
 $ExePath   = Join-Path $DistDir "BiliNoteMini.exe"
 $StageRoot = Join-Path $Root "build\release_stage"
 $Stage     = Join-Path $StageRoot "BiliNoteMini"
@@ -117,16 +117,25 @@ try {
 } catch {}
 if ($shutdownOk) {
     Write-Host "      已向运行中的 exe 发送退出请求，等待进程结束..." -ForegroundColor Yellow
-    for ($i = 0; $i -lt 20; $i++) {
+    for ($i = 0; $i -lt 40; $i++) {
         $proc = @(Get-Process -Name "BiliNoteMini" -ErrorAction SilentlyContinue)
         if ($proc.Count -eq 0) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    # 极端情况下 uvicorn 已记录 shutdown complete，但窗口版进程未自行退出：
+    # 数据库已正常关闭，可安全结束残留进程，避免灰度发布被卡住。
+    $still = @(Get-CimInstance Win32_Process -Filter "Name = 'BiliNoteMini.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.ExecutablePath -and ($_.ExecutablePath -ieq $ExePath) })
+    if ($still.Count -gt 0) {
+        Write-Host "      服务已正常关闭但进程残留，强制结束 PID: $($still.ProcessId -join ', ')" -ForegroundColor Yellow
+        $still | ForEach-Object { Stop-Process -Id $_.ProcessId -Confirm:$false -ErrorAction SilentlyContinue }
         Start-Sleep -Milliseconds 500
     }
 }
 $still = @(Get-CimInstance Win32_Process -Filter "Name = 'BiliNoteMini.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.ExecutablePath -and ($_.ExecutablePath -ieq $ExePath) })
 if ($still.Count -gt 0) {
-    throw "dist\BiliNoteMini\BiliNoteMini.exe 仍在运行（PID: $($still.ProcessId -join ', ')），请先点网页右上角「退出」再重试。"
+    throw "..\BiliNoteMini\BiliNoteMini.exe 仍在运行（PID: $($still.ProcessId -join ', ')），请先点网页右上角「退出」再重试。"
 }
 
 # 3. 调用 build_exe.ps1 重新打包（子进程 Bypass，避免本机执行策略拦截）

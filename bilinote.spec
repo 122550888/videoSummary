@@ -103,12 +103,14 @@ hiddenimports = [
     "av",
 ]
 hiddenimports += collect_submodules("app")
+hiddenimports += collect_submodules("asr_polish")
 
 # ---------------------------------------------------------------- 原生依赖的数据文件与动态库
 # 注意：这里刻意不使用 collect_all("faster_whisper") —— 它会在隔离子进程里真正 import 整个包
 # （连带 ctranslate2 / av / onnxruntime / numpy 原生库），在内存紧张的构建机上会随机失败。
 # collect_data_files / collect_dynamic_libs 只按 find_spec 找目录、不执行包代码，稳定且快。
 datas += collect_data_files("faster_whisper")        # assets/silero_vad_v6.onnx 等
+datas += collect_data_files("asr_polish")            # data/corrections.json 术语词表
 binaries += collect_dynamic_libs("ctranslate2")      # ctranslate2.dll / libiomp5md.dll 等
 binaries += collect_dynamic_libs("tokenizers")
 for _dist in ("faster-whisper", "ctranslate2", "tokenizers"):

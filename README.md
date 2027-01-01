@@ -1,14 +1,28 @@
 # BiliNote Mini
 
-![version](https://img.shields.io/badge/version-v1.0.1-orange)
+![version](https://img.shields.io/badge/version-v1.1.0-orange)
 ![python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Docker-lightgrey)
 
 受 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote) 启发的学习复现项目，并融合 [cycleuser/TingShuo](https://github.com/cycleuser/TingShuo) 的转录纠错与字幕导出能力；以渐进式方式从零手写拆解 AI 视频笔记工具的全栈架构（核心管道 → 异步状态机 → 可插拔下载器 → 字幕优先降级 → 富媒体后处理 → 流式进度与工程健壮性 → SQLite 持久化与多模型管理 → 分层架构重构 → 单视频/跨视频 RAG 知识库与离线脑图 → Docker + Nginx 容器化部署 → 奶油手账风 UI 与线条小狗动画 → 知识图谱画布、书签标注与笔记互链 → Windows 免安装 exe + 一键灰度发布）。
 
-> 当前版本：**v1.0.1**（版本号唯一来源 `app/version.py`，与 `pyproject.toml` 同步）。下载可运行的 Windows 压缩包请到 [GitHub Releases](https://github.com/122550888/videoSummary/releases)。
+> 当前版本：**v1.1.0**（版本号唯一来源 `app/version.py`，与 `pyproject.toml` 同步）。下载可运行的 Windows 压缩包请到 [GitHub Releases](https://github.com/122550888/videoSummary/releases)。
 
-## 核心功能总览（v1.0.1）
+## 目录划分
+
+**本仓库（`source\`）即源项目根目录**，包含 `main.py`、`app/`、`frontend/`、构建与发布脚本、依赖锁定文件与 README；`.venv` / `work/` / `releases/` 等本地运行与打包产物均被 `.gitignore` 忽略。
+
+本地工作区把「源码」与「可直接双击运行的成品」并列存放，互不干扰：
+
+```text
+D:\learn\bilinote-mini\
+├── BiliNoteMini\           # 免安装运行版：双击 BiliNoteMini.exe 即可使用，自带 _internal / bin / work / .env
+└── source\                 # 本 Git 仓库：源码、前端、构建与发布脚本
+```
+
+> 下文所有命令均在本仓库根目录（`source\`）执行；文中提到的 `..\BiliNoteMini`（旧文档中的 `dist\BiliNoteMini`）即与源码并列的运行版目录。`build_exe.ps1` / `release.ps1` 只覆盖 `..\BiliNoteMini\BiliNoteMini.exe` 与 `_internal\`，保留其中的 `work\` 与 `.env`。
+
+## 核心功能总览（v1.1.0）
 
 - **分层包结构（对齐原版 `BiliNote/backend/app/`）**：`main.py` 薄入口 + `routers` / `services` / `downloaders` / `transcriber` / `gpt` / `db` 六层清晰解耦
 - **可插拔下载层**：`BaseDownloader` 抽象基类 + `BilibiliDownloader` / `YouTubeDownloader` 工厂分发，防 SSRF 域名白名单校验，按需下载 `<=480p` 低清视频流
@@ -20,7 +34,7 @@
   - 内置 **1 秒心跳线程**、**思考 Token 独立统计**（`reasoning_content` / `reasoning`，不混入最终笔记）、显式超时与指数退避重试（`max_retries=0` 交由外层统一控制日志与 UI 提示）
   - **`SUMMARIZING` 四步微进度指示条**：`① 连接首字` → `② 思考推理` → `③ 流式输出` → `④ 收尾保存`，配合实时耗时、思考字数、正文字数、速度（字/秒）与重试提示
 - **事件解耦清理（Blinker）**：转写缓存落盘后发信号清理临时音频（保留 `.transcript.json` 供重跑与问答检索），任务完成/失败发信号清理临时低清视频
-- **TingShuo 式转录正字与字幕导出（v1.0，`app/services/transcript_ops.py`）**：借鉴 `cycleuser/TingShuo` 的 `--auto-correct` 与 `-f srt|lrc|md`，在生成笔记前可选做 **LLM 自动纠错**（错别字 / 口误 / 口头禅，严格保持段数与时间戳），并把每篇笔记的转录缓存导出为 **SRT / LRC / Markdown 逐字稿**；失败自动回退原转录，不拖垮主流程
+- **转录术语订正与字幕导出（`app/services/transcript_ops.py`）**：借鉴 `cycleuser/TingShuo` 的 `--auto-correct` 与 `-f srt|lrc|md`，在生成笔记前可选做 **asr-polish 离线术语订正**（修正 ASR 把 SQL / Python / 异步 / 缓存 等技术术语转成的同音、形近错字；内置 87 条词表 + 上下文/整篇主题证据防误改，另可通过 `ASR_POLISH_LEXICON` 或用户词表扩展，零 LLM 调用；**只替换命中的错字片段，完整保留 Markdown 标题/列表/缩进/换行与时间戳**），并带 `.corrected.flag` 缓存避免重复校对；同时把每篇笔记的转录缓存导出为 **SRT / LRC / Markdown 逐字稿**（用法见下文「术语自动订正」）
 - **`FORMATTING` 富媒体后处理**：
   - **时间戳跳转链接**：正则将 `[MM:SS]` 替换为 B 站 `?t=` / YouTube `&t=s` 可点击链接
   - **FFmpeg 关键帧自动截图**：仅在开启截图且 LLM 输出 `*[Screenshot:MM:SS]` 时按需拉流、`-ss` 快进截帧（单任务上限 8 张），挂载 `/static/screenshots` 对外访问
@@ -60,11 +74,13 @@
 uv sync
 
 # 2. 配置环境变量（首次启动会自动导入 SQLite 作为默认供应商与模型）
-cp .env.example .env
+cp .env_example .env
 # 编辑 .env 填入你的 LLM_API_KEY / LLM_BASE_URL / LLM_MODEL
 
 # 3. 启动服务
 uv run uvicorn main:app --reload --port 8483
+# 或用启动器（自动选空闲端口并打开浏览器，与 exe 共用同一入口）
+uv run python launcher.py --port 8483
 ```
 
 访问：
@@ -79,7 +95,7 @@ uv run uvicorn main:app --reload --port 8483
 
 ```bash
 # 1. 确保 .env 已配置完成
-cp .env.example .env
+cp .env_example .env
 
 # 2. 构建并后台启动（Nginx 会等待 backend 健康检查通过后启动）
 docker compose up -d --build
@@ -113,16 +129,16 @@ docker compose logs -f backend | Select-String -NotMatch "/api/task_status"
 .\build_exe.ps1            # 默认：窗口版（无黑色控制台），自动附带 ffmpeg / ffprobe / deno
 .\build_exe.ps1 -Console   # 调试版：保留控制台窗口看实时日志
 .\build_exe.ps1 -SkipExtras  # 不附带 ffmpeg / deno，体积更小（约省 320MB）
-.\build_exe.ps1 -Zip       # 打包后顺手压成 dist\BiliNoteMini-win64.zip
+.\build_exe.ps1 -Zip       # 打包后顺手压成 ..\BiliNoteMini-win64.zip
 ```
 
 #### 项目更新后如何同步 exe（含版本号）
 
 版本号唯一来源是 `app/version.py` 的 `APP_VERSION`（`pyproject.toml` 的 `version` 保持同步）。每次发版：
 
-1. 改 `app/version.py` 中的 `APP_VERSION`（如 `1.0.1` → `1.0.2`），并同步 `pyproject.toml`（用 `release.ps1` 时会自动完成）。
-2. 先在网页右上角点「⏻ 退出」关闭正在运行的 `dist\BiliNoteMini\BiliNoteMini.exe`（脚本检测到运行中的 exe 会拒绝打包）。
-3. 执行 `.\build_exe.ps1`（需要 ZIP 分发时加 `-Zip`）。脚本先在 `build\dist_staging` 打包，再用 `robocopy /MIR` 只覆盖 `BiliNoteMini.exe` 与 `_internal\`，**保留 `work\`（数据库/笔记/截图）与 `.env`**；`frontend\*.html` 与 `app\` 新增模块会自动随包更新（`collect_submodules("app")`）。
+1. 改 `app/version.py` 中的 `APP_VERSION`（如 `1.1.0` → `1.1.1`），并同步 `pyproject.toml`（用 `release.ps1` 时会自动完成）。
+2. 先在网页右上角点「⏻ 退出」关闭正在运行的 `..\BiliNoteMini\BiliNoteMini.exe`（脚本检测到运行中的 exe 会拒绝打包）。
+3. 执行 `.\build_exe.ps1`（需要 ZIP 分发时加 `-Zip`）。脚本先在 `build\dist_staging` 打包，再用 `robocopy /MIR` 只覆盖 `BiliNoteMini.exe` 与 `_internal\`，**保留 `work\`（数据库/笔记/截图）与 `.env`**；`frontend\*.html`、`app\` 新增模块与 `asr_polish` 词表会随包更新（`collect_submodules("app")`、`collect_data_files("asr_polish")`）。
 4. 验证：exe 右键「属性 → 详细信息」显示 `产品版本 / 文件版本`；启动横幅打印 `BiliNote Mini v<版本>`；`GET /api/sys_health` 返回 `version`，网页顶栏徽章自动同步。
 
 > 注意：仅改 `frontend/*.html` 时源码/Docker 模式刷新即可生效，但**分发给别人的 exe 必须重新打包**才能带上新前端。若 `work\` 里已有用户数据，直接用 `-Zip` 会把 `work\` 一起压进压缩包，建议改用下面的 `release.ps1` 生成干净灰度包。
@@ -132,7 +148,7 @@ docker compose logs -f backend | Select-String -NotMatch "/api/task_status"
 改完代码后，**只需一条命令**即可完成「升补丁号 → 自动停旧 exe → 重新打包 → 生成不含 `work\` / `.env` 的干净灰度包 → 写 `releases\manifest.json`（版本、SHA256、时间）」：
 
 ```powershell
-# 日常推灰度：自动 1.0.1 -> 1.0.2（也可 -Version 1.1.0 指定，或 -NoBump 重推同一版本号）
+# 日常推灰度：自动 1.1.0 -> 1.1.1（也可 -Version 1.2.0 指定，或 -NoBump 重推同一版本号）
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\release.ps1
 
 # 打完顺手复制到灰度共享目录（如 \\nas\gray 或 D:\灰度分发）
@@ -144,12 +160,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\release.ps1 -Check
 
 产物：`releases\BiliNoteMini-v<版本>-win64.zip`。灰度用户解压覆盖旧程序即可（`work\` 与 `.env` 原样保留），核对版本用 `-Check` 或 exe 右键「属性 → 详细信息」；确认稳定后把同一个 zip 扩大分发范围即完成全量。
 
-产物是 `dist\BiliNoteMini\` 整个文件夹（onedir 模式，启动快）：
+产物是 `..\BiliNoteMini\` 整个文件夹（onedir 模式，启动快）：
 
 ```text
-dist\BiliNoteMini\
+..\BiliNoteMini\
 ├── BiliNoteMini.exe     # 双击启动：无控制台窗口，自动选空闲端口（默认 8483）、自动打开浏览器
-├── _internal\           # Python 运行时 + 依赖（fastapi / uvicorn / faster-whisper / yt-dlp ...）
+├── _internal\           # Python 运行时 + 依赖（fastapi / uvicorn / faster-whisper / yt-dlp / asr-polish + 词表 ...）
 ├── bin\                 # ffmpeg.exe / ffprobe.exe（截图）、deno.exe（YouTube JS 运行时）
 ├── .env_example         # 配置模板：复制成 .env 并填入 LLM_API_KEY 即可
 └── work\                # 首次运行自动生成：bili_note.db、笔记、截图、缓存、server.log 都在这里
@@ -191,9 +207,60 @@ dist\BiliNoteMini\
 # CHUNK_MAX_CHARS=10000
 # CHUNK_MAP_WORKERS=2
 
+# asr-polish 术语订正：可选自定义词表（默认内置词表 + %APPDATA%/asr-polish/lexicon.json）
+# ASR_POLISH_LEXICON=corrections.json
+
 # 是否通过 Blinker 事件自动清理临时音视频（默认 true）
 # CLEANUP_TEMP_MEDIA=true
 ```
+
+## 术语自动订正（asr-polish）使用方式
+
+`asr-polish>=0.19.3` 已加入 `pyproject.toml` / `uv.lock`，`uv sync` 或 Docker 构建会自动安装；打包 exe 时 `bilinote.spec` 会把 `asr_polish` 模块与 `data/corrections.json` 一并打入 `_internal/`。
+
+### 1. 在网页里开启
+
+在提交视频链接的表单中勾选 **「术语自动订正（asr-polish · 离线同音/形近术语纠错）」** 即可：
+
+- 生成笔记前先对整篇转录做一次离线术语订正，**不调用 LLM、不消耗 token**，通常秒级完成；
+- 可修正 `色考 → SQL`、`派森 → Python` 这类同音/形近技术术语错误，并结合上下文与整篇用词分布避免误改（如「一部电影」不会被改成「异步」）；
+- **按精确位置只替换命中的错字**，不重建文本：段数、时间戳、Markdown 标题/列表/缩进/换行/链接等原有格式全部保留，脑图列表层级不受影响；
+- 订正结果写回 `{video_id}.transcript.json`，并置 `{video_id}.corrected.flag`，同一视频再次生成时跳过重复订正；如需重新订正，删除该 flag 并恢复原始转录缓存即可。
+
+### 2. 命令行单独试用 / 自定义词表
+
+```bash
+# 直接体验订正引擎（零 LLM）
+uv run python -m asr_polish correct "今天讲色考和派森，还有一部电影" -v
+# -> 今天讲SQL和Python，还有一部电影
+
+# 查看内置词表
+uv run python -m asr_polish lexicon list
+```
+
+词表来源（按优先级合并，用户条目优先）：
+
+1. 包内默认词表：`asr_polish/data/corrections.json`（87 条常见编程/AI/工程术语）；
+2. 用户全局词表：Windows 为 `%APPDATA%/asr-polish/lexicon.json`，Linux/macOS 为 `~/.config/asr-polish/lexicon.json`（可用 `uv run python -m asr_polish lexicon import 词表.txt` 导入）；
+3. 项目自定义词表：在 `.env` 中设置 `ASR_POLISH_LEXICON=corrections.json`（指向一个包含 `{"version": 2, "entries": [...]}` 的 JSON 文件）。
+
+词目示例（把项目/UP 主专属术语加进去即可提升订正准确率）：
+
+```json
+{
+  "version": 2,
+  "entries": [
+    {
+      "correct": "FastAPI",
+      "category": "框架",
+      "variants": ["法斯特API", "快API"],
+      "context": ["接口", "路由", "后端"]
+    }
+  ]
+}
+```
+
+> 能力边界：asr-polish 专攻**中文 ASR 技术术语同音/形近订正**，不做口语口头禅、语病或自由改写；若需要后者，请在「自定义附加要求 `extras`」里让总结模型处理。
 
 ## 核心接口
 
@@ -214,7 +281,7 @@ dist\BiliNoteMini\
   - 单视频：`POST /api/chat/index/{task_id}?force=false`、`GET /api/chat/status/{task_id}`、`POST /api/chat/ask`
   - 跨视频：`POST /api/chat/index_all?force=false`、`GET /api/chat/kb_status`、`POST /api/chat/search_all`、`POST /api/chat/ask_all`
 
-## 目录结构
+## 目录结构（`source\` 源项目）
 
 ```text
 ├── main.py                      # 薄入口：FastAPI、lifespan、CORS、静态挂载与路由注册
@@ -244,7 +311,7 @@ dist\BiliNoteMini\
     │   ├── events.py            # Blinker 生命周期事件与临时媒体清理
     │   ├── log_buffer.py        # stdout/stderr 分流 + 进程内日志环形缓冲（供 /api/sys_logs）
     │   ├── media.py             # FORMATTING 后处理：FFmpeg 截帧与跳转链接替换
-    │   ├── transcript_ops.py    # TingShuo 风格：LLM 自动纠错 + SRT/LRC/MD 字幕导出
+    │   ├── transcript_ops.py    # asr-polish 离线术语订正 + SRT/LRC/MD 字幕导出
     │   ├── vector_store.py      # 滑窗切片、单视频/跨视频全局 BM25 检索（allow_nan=False）
     │   └── chat_service.py      # 单视频与跨视频 RAG + Function Calling 6 工具与降级
     ├── downloaders/             # 下载适配层
@@ -262,28 +329,28 @@ dist\BiliNoteMini\
         └── sqlite.py            # SQLite 引擎（WAL/外键）、五表 DAO（任务/供应商/模型/关联/书签）、图谱坐标、Key 脱敏与种子化
 ```
 
-> **安全提示**：`.env`、`*cookies*.txt`、`work/`（含 `bili_note.db` 数据库、字幕缓存、截图、BM25 索引和笔记产物）、`build/`、`dist/`、`releases/` 均已在 `.gitignore` 中忽略，请勿手动强制提交。
+> **安全提示**：`.env`、`*cookies*.txt`、`work/`（含 `bili_note.db` 数据库、字幕缓存、截图、BM25 索引和笔记产物）、`build/`、`releases/` 以及并列的 `../BiliNoteMini/` 均不含源码版本控制内容（前五项已在 `.gitignore` 中忽略），请勿手动强制提交。
 
 ## 发布到 GitHub（版本与 Release）
 
-仓库：`https://github.com/122550888/videoSummary.git`（远程名 `videosummary`）。当前 `master` 是项目主线，`main` 仍是早期的占位提交；尚未创建任何 Tag 或 Release。
+仓库：`https://github.com/122550888/videoSummary.git`（远程名 `videosummary`），**本目录（`source\`）即 Git 仓库根目录**；`master` 是项目主线，`main` 是早期占位提交。源码与本机运行版 `..\BiliNoteMini\` 分开存放，后者及 `.env` / `work/` / `releases/` 均不会进入仓库。
 
-首次发布 v1.0.1 的步骤：
+当前主线已包含 v1.1.0 全部源码与 asr-polish 离线术语订正；推送与打标签：
 
 ```bash
-# 1. 确认 .env / work / dist / releases 不会被提交
+# 1. 确认敏感文件与运行产物不会被提交
 git status --short
 
-# 2. 提交当前全部改动到主线
-git add -A && git commit -m "feat(v1.0.1): TingShuo 转录纠错与字幕导出、Windows exe 与一键灰度发布"
-
-# 3. 推送主线并打标签
+# 2. 提交并推送主线
+git add -A && git commit -m "feat(v1.1.0): asr-polish 离线术语订正、源码与运行版分离"
 git push videosummary master
-git tag -a v1.0.1 -m "v1.0.1"
-git push videosummary v1.0.1
+
+# 3. 打标签（已有 v1.0.1，v1.1.0 为本版）
+git tag -a v1.1.0 -m "v1.1.0"
+git push videosummary v1.1.0
 ```
 
-随后在 GitHub 网页进入 **Releases → Draft a new release**：选择标签 `v1.0.1`、填写更新说明、上传 `releases\BiliNoteMini-v1.0.1-win64.zip`（约 253 MB，不含 `work\` 与 `.env`，远低于 GitHub 单文件 2 GB 上限）并发布。之后每次只需执行 `release.ps1` 生成新 zip 与版本号，再重复「打 tag → 推 tag → 上传 zip」。
+发布 Windows 分发包时，先在源码目录执行 `release.ps1 -NoBump` 重新生成**包含当前代码**的干净 zip（不含 `work\` 与 `.env`，约 253 MB），再在 GitHub 网页 **Releases → Draft a new release** 选择标签 `v1.1.0` 并上传 `releases\BiliNoteMini-v1.1.0-win64.zip`。之后每次发版执行 `release.ps1` 自动升补丁号并产出新 zip，再重复「打 tag → 推 tag → 上传 zip」。
 
 > **默认分支提醒**：GitHub 仓库默认分支目前可能指向占位的 `main`，建议在仓库 Settings → Branches 把默认分支切为 `master`（或把 `master` 合并进 `main`），否则访客打开仓库首页看到的会是空的占位 README。
 
@@ -315,7 +382,7 @@ flowchart LR
 - [x] **v0.7 容器化部署**（`Dockerfile` + `docker-compose.yml` + Nginx 反向代理与健康检查门控）
 - [x] **v0.8 界面美化与进度体验升级**（奶油手账风 + 线条小狗联动动画 + `＋ 新建` 任务 + 思考/流式 4 步微进度条 + 心跳与超时保护）
 - [x] **v0.9 知识图谱、书签标注与线条小狗 IP 风格重绘**（`graph.html` 节点画布 + 拖拽坐标持久化 + 分层排版 + 曲线切线箭头 + 图谱内笔记弹窗 + 书签/关联管理 + 马尔济斯与小金毛双狗动画）
-- [x] **v1.0 TingShuo 能力融合、Windows 免安装 exe 与一键灰度发布**（LLM 自动纠错 + SRT/LRC/MD 字幕导出、运行日志中心、`launcher.py`/`bilinote.spec`/`build_exe.ps1` 打包链路、exe 版本资源与 `/api/sys_health` 版本同步、`release.ps1` 干净灰度包 + manifest）
+- [x] **v1.0 TingShuo 能力融合、Windows 免安装 exe 与一键灰度发布**（初版 LLM 自动纠错〔v1.1.0 起已替换为 asr-polish 离线术语订正〕+ SRT/LRC/MD 字幕导出、运行日志中心、`launcher.py`/`bilinote.spec`/`build_exe.ps1` 打包链路、exe 版本资源与 `/api/sys_health` 版本同步、`release.ps1` 干净灰度包 + manifest）
 
 <details>
 <summary>点击展开各阶段详细验收清单</summary>

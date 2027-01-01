@@ -6,7 +6,7 @@
 - /api/sys_health 的 version 字段与网页顶栏 .ver-tag
 """
 
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.1.0"
 
 
 def version_tuple() -> tuple[int, int, int, int]:

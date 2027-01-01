@@ -1,10 +1,11 @@
-﻿[project]
+[project]
 name = "bilinote-mini"
-version = "1.0.1"
+version = "1.1.0"
 description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "asr-polish>=0.19.3",
     "blinker>=1.9.0",
     "fastapi>=0.169.1",
     "faster-whisper>=1.2.1",

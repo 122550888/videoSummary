@@ -17,9 +17,10 @@ work/
 *.status.tmp
 *.transcript.json
 
-# 编辑器与系统文件
+# 编辑器、工作区记忆与系统文件
 .vscode/
 .idea/
+.workbuddy-ai/
 Thumbs.db
 .DS_Store
 # PyInstaller 打包产物与灰度发布包

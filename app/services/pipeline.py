@@ -14,7 +14,8 @@ from app.services.media import (
     inject_screenshots,
 )
 from app.services.task_store import TaskStatus, update_status
-from app.services.transcript_ops import auto_correct, to_md_transcript, to_srt
+from app.services.transcript_ops import auto_correct as auto_correct_segments
+from app.services.transcript_ops import to_md_transcript, to_srt
 from app.transcriber.whisper import transcribe
 
 WORK_DIR = Path("work")
@@ -93,21 +94,26 @@ def run_pipeline(
                     "pipeline", task_id=task_id, audio_path=audio_path
                 )
 
-        # TingShuo 风格：生成笔记前先做 LLM 自动纠错（错别字/口误/口头禅）
+        # 生成笔记前先用 asr-polish 做离线术语订正（同音/形近专业术语，零 LLM 调用）
+        # 订正结果回写转录缓存并置标记，同一视频再次生成笔记时不重复校对
         corrected = False
+        corrected_flag = WORK_DIR / f"{meta.video_id}.corrected.flag"
         if auto_correct and segments:
-            update_status(task_id, TaskStatus.PARSING, "正在校对转录文本...")
-            segments = auto_correct(
-                segments,
-                api_key=llm_config["api_key"] if llm_config else os.getenv("LLM_API_KEY"),
-                base_url=llm_config["base_url"] if llm_config else os.getenv("LLM_BASE_URL"),
-                model=llm_config["model_name"] if llm_config else os.getenv("LLM_MODEL"),
-                on_progress=lambda msg: update_status(task_id, TaskStatus.PARSING, msg),
-            )
-            corrected = True
-            cache_path.write_text(
-                json.dumps(segments, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
+            if corrected_flag.exists():
+                update_status(task_id, TaskStatus.PARSING, "转录缓存已订正，跳过重复校对")
+            else:
+                def _on_correct_progress(msg: str, prog: dict | None = None) -> None:
+                    update_status(task_id, TaskStatus.PARSING, msg, progress=prog)
+
+                segments = auto_correct_segments(
+                    segments,
+                    on_progress=_on_correct_progress,
+                )
+                corrected = True
+                cache_path.write_text(
+                    json.dumps(segments, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+                corrected_flag.write_text("1", encoding="utf-8")
 
         subtitle_path = ""
         if export_srt and segments:
